@@ -1,34 +1,78 @@
-import { Volume2, VolumeX } from 'lucide-react';
+import { Music, Users, Volume2, VolumeX } from 'lucide-react';
 
 interface TitleScreenProps {
   bestScore: number;
   muted: boolean;
+  musicEnabled: boolean;
+  onlineRoomCount: number;
   onStart: () => void;
+  onOpenMultiplayer: () => void;
   onToggleMute: () => void;
+  onToggleMusic: () => void;
 }
 
-export function TitleScreen({ bestScore, muted, onStart, onToggleMute }: TitleScreenProps) {
+export function TitleScreen({
+  bestScore,
+  muted,
+  musicEnabled,
+  onlineRoomCount,
+  onStart,
+  onOpenMultiplayer,
+  onToggleMute,
+  onToggleMusic,
+}: TitleScreenProps) {
   return (
-    <div className="fixed inset-0 z-30 flex flex-col items-center justify-between px-4 py-6 sm:py-10">
-      {/* Top-right mute toggle */}
-      <div className="flex w-full max-w-5xl items-center justify-between">
-        <div className="font-score text-sm font-bold text-[#141414] bg-[#FFF6DF]/90 px-3.5 py-1.5 rounded-lg cartoon-box">
-          {bestScore > 0 ? `BEST SCORE · ${bestScore}` : 'DESERT SURVIVAL'}
+    <div className="fixed inset-0 z-30 flex flex-col items-center justify-between px-4 py-5 sm:py-8">
+      {/* Top Bar with Multiplayer button right at the top of the screen */}
+      <div className="flex w-full max-w-5xl items-center justify-between gap-3">
+        <div className="font-score text-xs sm:text-sm font-bold text-[#141414] bg-[#FFF6DF]/90 px-3.5 py-2 rounded-xl cartoon-box whitespace-nowrap">
+          {bestScore > 0 ? `BEST · ${bestScore}` : 'DESERT SURVIVAL'}
         </div>
+
+        {/* Center-top Multiplayer button */}
         <button
           type="button"
-          onClick={onToggleMute}
-          aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
-          className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF6DF] text-[#141414] cartoon-btn focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
+          onClick={onOpenMultiplayer}
+          className="font-display flex items-center gap-2 rounded-xl bg-[#1E6FF5] px-4 sm:px-6 py-2.5 text-sm sm:text-base font-bold tracking-wide text-white cartoon-btn hover:bg-[#175DD4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066] cursor-pointer whitespace-nowrap"
         >
-          {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+          <Users className="h-5 w-5" />
+          <span>MULTIPLAYER</span>
+          <span className="font-score rounded-md bg-[#141414]/25 px-2 py-0.5 text-xs">
+            {onlineRoomCount > 0 ? `${onlineRoomCount} ROOMS` : 'MAX 4'}
+          </span>
         </button>
+
+        {/* Audio controls */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onToggleMusic}
+            aria-label={musicEnabled ? 'Turn off Rocker\'s High music' : 'Play Rocker\'s High music'}
+            title="Rocker's High Music"
+            className={`flex h-11 items-center gap-1.5 rounded-xl px-3 text-xs font-bold text-[#141414] cartoon-btn cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] whitespace-nowrap ${
+              musicEnabled && !muted ? 'bg-[#FFE066]' : 'bg-[#FFF6DF]'
+            }`}
+          >
+            <Music className="h-4 w-4" />
+            <span className="hidden sm:inline">ROCKER&apos;S HIGH</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+            title={muted ? 'Unmute' : 'Mute'}
+            className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF6DF] text-[#141414] cartoon-btn cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
+          >
+            {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+          </button>
+        </div>
       </div>
 
       {/* Center Lockup */}
       <div className="flex flex-col items-center text-center max-w-2xl">
         {/* Character Duel Emblem */}
-        <div className="mb-4 flex items-end justify-center gap-6 sm:gap-10" aria-hidden="true">
+        <div className="mb-3 flex items-end justify-center gap-6 sm:gap-10" aria-hidden="true">
           {/* Blue Hero Preview */}
           <svg width="82" height="94" viewBox="0 0 82 94" fill="none">
             <ellipse cx="38" cy="86" rx="26" ry="6" fill="rgba(20,20,20,0.22)" />
@@ -119,14 +163,14 @@ export function TitleScreen({ bestScore, muted, onStart, onToggleMute }: TitleSc
           <span className="text-[#F03838] cartoon-outline-lg">RED</span>
         </h1>
 
-        <p className="mb-7 max-w-md rounded-xl bg-[#FFF6DF]/90 px-5 py-2.5 text-sm font-semibold text-[#141414] cartoon-box sm:text-base">
-          Blast incoming red clones and survive the desert ambush with 3 hearts.
+        <p className="mb-6 max-w-md rounded-xl bg-[#FFF6DF]/90 px-5 py-2.5 text-sm font-semibold text-[#141414] cartoon-box sm:text-base">
+          Blast red clones solo or team up with up to 4 players!
         </p>
 
         <button
           type="button"
           onClick={onStart}
-          className="font-display rounded-2xl bg-[#FFE066] px-10 py-4 text-2xl font-bold tracking-wide text-[#141414] cartoon-btn hover:bg-[#FFD43B] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] whitespace-nowrap"
+          className="font-display rounded-2xl bg-[#FFE066] px-10 py-4 text-2xl font-bold tracking-wide text-[#141414] cartoon-btn hover:bg-[#FFD43B] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] cursor-pointer whitespace-nowrap"
         >
           START GAME
         </button>

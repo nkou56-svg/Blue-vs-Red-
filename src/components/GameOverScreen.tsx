@@ -3,7 +3,9 @@ interface GameOverScreenProps {
   bestScore: number;
   kills: number;
   elapsedSeconds: number;
+  isMultiplayer?: boolean;
   onRestart: () => void;
+  onLeaveMultiplayer?: () => void;
 }
 
 function SadBlueCharacter() {
@@ -138,7 +140,9 @@ export function GameOverScreen({
   bestScore,
   kills,
   elapsedSeconds,
+  isMultiplayer = false,
   onRestart,
+  onLeaveMultiplayer,
 }: GameOverScreenProps) {
   const mins = Math.floor(elapsedSeconds / 60);
   const secs = Math.floor(elapsedSeconds % 60);
@@ -201,13 +205,24 @@ export function GameOverScreen({
         </div>
 
         {/* Clear cartoon button to go right back into the game */}
-        <button
-          type="button"
-          onClick={onRestart}
-          className="font-display cursor-pointer rounded-2xl bg-[#1E6FF5] px-8 py-3 text-xl font-bold tracking-wide text-[#FFFFFF] cartoon-btn hover:bg-[#175DD4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066] whitespace-nowrap"
-        >
-          BACK TO GAME
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={onRestart}
+            className="font-display cursor-pointer rounded-2xl bg-[#1E6FF5] px-8 py-3 text-xl font-bold tracking-wide text-[#FFFFFF] cartoon-btn hover:bg-[#175DD4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066] whitespace-nowrap"
+          >
+            BACK TO GAME
+          </button>
+          {isMultiplayer && onLeaveMultiplayer && (
+            <button
+              type="button"
+              onClick={onLeaveMultiplayer}
+              className="font-display cursor-pointer rounded-2xl bg-[#FFF6DF] px-6 py-3 text-lg font-bold tracking-wide text-[#141414] cartoon-btn hover:bg-[#F3E8CC] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066] whitespace-nowrap"
+            >
+              LEAVE ROOM
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Gun-shaped Start Button near the bottom */}

@@ -564,10 +564,23 @@ export function drawSpawnTelegraph(ctx: CanvasRenderingContext2D, tele: SpawnTel
   ctx.restore();
 }
 
-export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player) {
+export function drawPlayer(
+  ctx: CanvasRenderingContext2D,
+  player: Player,
+  options?: {
+    bodyColor?: string;
+    label?: string;
+    isLocal?: boolean;
+    knockedOut?: boolean;
+  }
+) {
+  const knockedOut = options?.knockedOut ?? false;
+  const bodyColor = options?.bodyColor ?? '#1E6FF5';
   // Flash transparency during damage invulnerability
   const isFlashingOff =
-    player.invulnTimer > 0 && Math.floor(player.invulnTimer * 16) % 2 === 0;
+    !knockedOut &&
+    player.invulnTimer > 0 &&
+    Math.floor(player.invulnTimer * 16) % 2 === 0;
 
   ctx.save();
   ctx.translate(player.x, player.y);
@@ -578,12 +591,14 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player) {
   ctx.ellipse(0, player.height / 2 + 4, player.width * 0.52, 9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  if (isFlashingOff) {
+  if (knockedOut) {
+    ctx.globalAlpha = 0.45;
+  } else if (isFlashingOff) {
     ctx.globalAlpha = 0.45;
   }
 
   // Walk bounce & squash-and-stretch
-  const bounce = Math.abs(Math.sin(player.walkPhase)) * -4;
+  const bounce = knockedOut ? 0 : Math.abs(Math.sin(player.walkPhase)) * -4;
   ctx.translate(0, bounce);
   ctx.scale(player.squashX, player.squashY);
 
@@ -593,7 +608,7 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player) {
   const top = -h / 2;
 
   // Body (Large blue rectangle with bold black outline)
-  ctx.fillStyle = player.invulnTimer > 0.85 ? '#6AA7FF' : '#1E6FF5';
+  ctx.fillStyle = player.invulnTimer > 0.85 ? '#80B7FF' : bodyColor;
   drawRoundedRect(ctx, left, top, w, h, 7);
   ctx.fill();
 
@@ -619,7 +634,22 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player) {
   const eyeY = top + h * 0.36;
   const eyeOffset = w * 0.22;
 
-  if (player.isBlinking) {
+  if (knockedOut) {
+    // X eyes when knocked out
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-eyeOffset - 4, eyeY - 4);
+    ctx.lineTo(-eyeOffset + 4, eyeY + 4);
+    ctx.moveTo(-eyeOffset + 4, eyeY - 4);
+    ctx.lineTo(-eyeOffset - 4, eyeY + 4);
+    ctx.moveTo(eyeOffset - 4, eyeY - 4);
+    ctx.lineTo(eyeOffset + 4, eyeY + 4);
+    ctx.moveTo(eyeOffset + 4, eyeY - 4);
+    ctx.lineTo(eyeOffset - 4, eyeY + 4);
+    ctx.stroke();
+  } else if (player.isBlinking) {
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
@@ -651,7 +681,12 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player) {
   ctx.lineWidth = 2.8;
   ctx.lineCap = 'round';
 
-  if (player.invulnTimer > 0.35) {
+  if (knockedOut) {
+    ctx.beginPath();
+    ctx.moveTo(-8, mouthY + 3);
+    ctx.quadraticCurveTo(0, mouthY - 5, 8, mouthY + 3);
+    ctx.stroke();
+  } else if (player.invulnTimer > 0.35) {
     // Hurt wince mouth
     ctx.beginPath();
     ctx.moveTo(-8, mouthY + 2);
@@ -674,52 +709,71 @@ export function drawPlayer(ctx: CanvasRenderingContext2D, player: Player) {
   }
 
   // Cartoon Gun / Blaster rotated toward mouse pointer
-  ctx.save();
-  ctx.translate(0, 4);
-  ctx.rotate(player.aimAngle);
-  const flipY = Math.cos(player.aimAngle) < 0 ? -1 : 1;
-  ctx.scale(1, flipY);
+  if (!knockedOut) {
+    ctx.save();
+    ctx.translate(0, 4);
+    ctx.rotate(player.aimAngle);
+    const flipY = Math.cos(player.aimAngle) < 0 ? -1 : 1;
+    ctx.scale(1, flipY);
 
-  const kick = player.gunRecoil;
-  const gunX = w * 0.42 - kick;
+    const kick = player.gunRecoil;
+    const gunX = w * 0.42 - kick;
 
-  // Gun handle
-  ctx.fillStyle = '#3B4252';
-  ctx.strokeStyle = OUTLINE;
-  ctx.lineWidth = 2.8;
-  drawRoundedRect(ctx, gunX - 2, 1, 8, 12, 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Gun barrel body
-  ctx.fillStyle = '#5B657A';
-  drawRoundedRect(ctx, gunX - 4, -7, 24, 11, 3);
-  ctx.fill();
-  ctx.stroke();
-
-  // Barrel accent stripe
-  ctx.fillStyle = '#F59E0B';
-  ctx.fillRect(gunX + 13, -5, 5, 7);
-
-  // Muzzle flash
-  if (player.muzzleFlashTimer > 0) {
-    ctx.fillStyle = '#FFF066';
-    ctx.strokeStyle = '#FF7B00';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(gunX + 21, -2);
-    ctx.lineTo(gunX + 34, -9);
-    ctx.lineTo(gunX + 29, -2);
-    ctx.lineTo(gunX + 37, 2);
-    ctx.lineTo(gunX + 28, 4);
-    ctx.lineTo(gunX + 32, 10);
-    ctx.lineTo(gunX + 20, 3);
-    ctx.closePath();
+    // Gun handle
+    ctx.fillStyle = '#3B4252';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2.8;
+    drawRoundedRect(ctx, gunX - 2, 1, 8, 12, 2);
     ctx.fill();
     ctx.stroke();
+
+    // Gun barrel body
+    ctx.fillStyle = '#5B657A';
+    drawRoundedRect(ctx, gunX - 4, -7, 24, 11, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Barrel accent stripe
+    ctx.fillStyle = '#F59E0B';
+    ctx.fillRect(gunX + 13, -5, 5, 7);
+
+    // Muzzle flash
+    if (player.muzzleFlashTimer > 0) {
+      ctx.fillStyle = '#FFF066';
+      ctx.strokeStyle = '#FF7B00';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(gunX + 21, -2);
+      ctx.lineTo(gunX + 34, -9);
+      ctx.lineTo(gunX + 29, -2);
+      ctx.lineTo(gunX + 37, 2);
+      ctx.lineTo(gunX + 28, 4);
+      ctx.lineTo(gunX + 32, 10);
+      ctx.lineTo(gunX + 20, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
   }
 
-  ctx.restore();
+  // Player Name Label above head in Multiplayer
+  if (options?.label) {
+    ctx.save();
+    ctx.globalAlpha = 1;
+    ctx.font = '700 13px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = OUTLINE;
+    const labelText = options.isLocal ? `${options.label} (YOU)` : options.label;
+    ctx.strokeText(labelText, 0, top - 10);
+    ctx.fillStyle = options.isLocal ? '#FFE066' : '#FFFFFF';
+    ctx.fillText(labelText, 0, top - 10);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

@@ -1,18 +1,23 @@
-import { Pause, Volume2, VolumeX } from 'lucide-react';
+import { LogOut, Music, Pause, Users, Volume2, VolumeX } from 'lucide-react';
 import { HudSnapshot } from '../game/types';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
   muted: boolean;
+  musicEnabled: boolean;
+  isMultiplayer?: boolean;
+  roomCode?: string;
+  squadCount?: number;
   onToggleMute: () => void;
-  onPause: () => void;
+  onToggleMusic: () => void;
+  onPauseOrLeave: () => void;
 }
 
 function CartoonHeart({ filled }: { filled: boolean }) {
   return (
     <svg
-      width="36"
-      height="34"
+      width="34"
+      height="32"
       viewBox="0 0 36 34"
       fill="none"
       aria-hidden="true"
@@ -45,31 +50,52 @@ function CartoonHeart({ filled }: { filled: boolean }) {
   );
 }
 
-export function HudOverlay({ hud, muted, onToggleMute, onPause }: HudOverlayProps) {
+export function HudOverlay({
+  hud,
+  muted,
+  musicEnabled,
+  isMultiplayer = false,
+  roomCode,
+  squadCount = 1,
+  onToggleMute,
+  onToggleMusic,
+  onPauseOrLeave,
+}: HudOverlayProps) {
   const mins = Math.floor(hud.elapsedSeconds / 60);
   const secs = Math.floor(hud.elapsedSeconds % 60);
   const timeFormatted = `${mins}:${secs.toString().padStart(2, '0')}`;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-start justify-between px-4 py-3 sm:px-6 sm:py-4">
-      {/* Top-Left: Hearts */}
-      <div
-        className="flex items-center gap-2.5 rounded-xl bg-[#FFF6DF]/90 px-3.5 py-2 cartoon-box"
-        aria-label={`Health: ${hud.hearts} of ${hud.maxHearts} hearts`}
-      >
-        <div className="flex items-center gap-1.5">
-          {Array.from({ length: hud.maxHearts }).map((_, idx) => (
-            <CartoonHeart key={idx} filled={idx < hud.hearts} />
-          ))}
+      {/* Top-Left: Hearts + Squad Info */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div
+          className="flex items-center gap-2 rounded-xl bg-[#FFF6DF]/90 px-3.5 py-2 cartoon-box"
+          aria-label={`Health: ${hud.hearts} of ${hud.maxHearts} hearts`}
+        >
+          <div className="flex items-center gap-1.5">
+            {Array.from({ length: hud.maxHearts }).map((_, idx) => (
+              <CartoonHeart key={idx} filled={idx < hud.hearts} />
+            ))}
+          </div>
+          <span className="font-score text-sm font-bold text-[#141414]">
+            {hud.hearts}/{hud.maxHearts}
+          </span>
         </div>
-        <span className="font-score text-sm font-bold text-[#141414]">
-          {hud.hearts}/{hud.maxHearts}
-        </span>
+
+        {isMultiplayer && (
+          <div className="flex items-center gap-2 rounded-xl bg-[#1E6FF5] px-3.5 py-2 text-white cartoon-box">
+            <Users className="h-4 w-4" />
+            <span className="font-score text-xs sm:text-sm font-bold">
+              {roomCode} · {squadCount}/4
+            </span>
+          </div>
+        )}
       </div>
 
-      {/* Top-Right: Score, Timer, Audio & Pause */}
-      <div className="flex items-center gap-2.5 sm:gap-3">
-        <div className="flex items-center gap-3.5 rounded-xl bg-[#FFF6DF]/90 px-4 py-2 cartoon-box">
+      {/* Top-Right: Score, Timer, Music, Mute & Pause/Leave */}
+      <div className="flex items-center gap-2 sm:gap-2.5">
+        <div className="flex items-center gap-3 rounded-xl bg-[#FFF6DF]/90 px-3.5 py-2 cartoon-box">
           <div className="flex flex-col items-end leading-none">
             <span className="text-[11px] font-bold tracking-wide text-[#7D3B16]">SCORE</span>
             <span className="font-score text-xl font-bold text-[#141414] sm:text-2xl">
@@ -94,22 +120,34 @@ export function HudOverlay({ hud, muted, onToggleMute, onPause }: HudOverlayProp
 
         <button
           type="button"
+          onClick={onToggleMusic}
+          aria-label={musicEnabled ? 'Pause Rocker\'s High music' : 'Play Rocker\'s High music'}
+          title="Rocker's High Music"
+          className={`pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl text-[#141414] cartoon-btn cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] ${
+            musicEnabled && !muted ? 'bg-[#FFE066]' : 'bg-[#FFF6DF]'
+          }`}
+        >
+          <Music className="h-5 w-5" />
+        </button>
+
+        <button
+          type="button"
           onClick={onToggleMute}
-          aria-label={muted ? 'Unmute sound effects' : 'Mute sound effects'}
+          aria-label={muted ? 'Unmute audio' : 'Mute audio'}
           title={muted ? 'Unmute' : 'Mute'}
-          className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF6DF] text-[#141414] cartoon-btn focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
+          className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFF6DF] text-[#141414] cartoon-btn cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
         >
           {muted ? <VolumeX className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
         </button>
 
         <button
           type="button"
-          onClick={onPause}
-          aria-label="Pause game"
-          title="Pause (Esc)"
-          className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFE066] text-[#141414] cartoon-btn focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
+          onClick={onPauseOrLeave}
+          aria-label={isMultiplayer ? 'Leave multiplayer room' : 'Pause game'}
+          title={isMultiplayer ? 'Leave Room' : 'Pause (Esc)'}
+          className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFE066] text-[#141414] cartoon-btn cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
         >
-          <Pause className="h-5 w-5" />
+          {isMultiplayer ? <LogOut className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
         </button>
       </div>
     </div>

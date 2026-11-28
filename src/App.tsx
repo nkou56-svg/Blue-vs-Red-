@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameOverScreen } from './components/GameOverScreen';
 import { HudOverlay } from './components/HudOverlay';
+import { MultiplayerModal } from './components/MultiplayerModal';
 import { PauseModal } from './components/PauseModal';
 import { TitleScreen } from './components/TitleScreen';
+import {
+  MP_ARENA_HEIGHT,
+  MP_ARENA_WIDTH,
+  MP_HORIZON_Y,
+  MpRoomSnapshot,
+  RoomSummary,
+} from './game/multiplayerTypes';
 import {
   createDesertDecor,
   drawBandage,
@@ -31,6 +39,7 @@ import {
 } from './game/types';
 
 const BEST_SCORE_KEY = 'blue_vs_red_best_score';
+const PLAYER_NAME_KEY = 'blue_vs_red_player_name';
 const MOODS: RedMood[] = ['angry', 'mischievous', 'fierce', 'shocked'];
 
 function loadBestScore(): number {
@@ -48,6 +57,14 @@ function saveBestScore(score: number): void {
     localStorage.setItem(BEST_SCORE_KEY, String(score));
   } catch {
     // Ignore storage errors
+  }
+}
+
+function loadPlayerName(): string {
+  try {
+    return localStorage.getItem(PLAYER_NAME_KEY) || 'Blue Hero';
+  } catch {
+    return 'Blue Hero';
   }
 }
 
@@ -120,6 +137,7 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [muted, setMuted] = useState<boolean>(false);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     hearts: 3,
     maxHearts: 3,
@@ -129,6 +147,25 @@ export default function App() {
     elapsedSeconds: 0,
     isInvulnerable: false,
   }));
+
+  // Multiplayer UI & WebSocket state
+  const [mpModalOpen, setMpModalOpen] = useState<boolean>(false);
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [wsError, setWsError] = useState<string | null>(null);
+  const [myMpId, setMyMpId] = useState<string | null>(null);
+  const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
+  const [roomList, setRoomList] = useState<RoomSummary[]>([]);
+  const [currentRoom, setCurrentRoom] = useState<MpRoomSnapshot | null>(null);
+  const [roomError, setRoomError] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const myMpIdRef = useRef<string | null>(null);
+  const mpRoomRef = useRef<MpRoomSnapshot | null>(null);
+  const isMultiplayerRef = useRef<boolean>(false);
+  const mpParticlesRef = useRef<Particle[]>([]);
+  const mpTextsRef = useRef<FloatingText[]>([]);
+  const mpHurtFlashRef = useRef<number>(0);
+  const mpShakeRef = useRef<number>(0);
 
   // Mutable simulation state stored in refs so 60fps loop never triggers React re-renders
   const stateRef = useRef<GameState>('TITLE_MENU');
@@ -215,6 +252,336 @@ export default function App() {
     });
   }, []);
 
+  const spawnBurstIn = useCallback(
+    (
+      targetParticles: Particle[],
+      x: number,
+      y: number,
+      colors: string[],
+      count: number,
+      speedMin: number,
+      speedMax: number,
+      outlined = true
+    ) => {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const spd = speedMin + Math.random() * (speedMax - speedMin);
+        targetParticles.push({
+          x,
+          y,
+          vx: Math.cos(angle) * spd,
+          vy: Math.sin(angle) * spd,
+          size: 6 + Math.random() * 7,
+          color: colors[i % colors.length],
+          alpha: 1,
+          life: 0.35 + Math.random() * 0.25,
+          maxLife: 0.55,
+          rotation: Math.random() * Math.PI * 2,
+          rotSpeed: (Math.random() - 0.5) * 12,
+          shape: i % 3 === 0 ? 'circle' : 'rect',
+          outlined,
+        });
+      }
+    },
+    []
+  );
+
+  // Connect WebSocket for 4-player multiplayer
+  useEffect(() => {
+    let active = true;
+    let reconnectTimer: number | null = null;
+
+    const connect = () => {
+      if (!active) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const wsUrl = `${protocol}//${window.location.host}/ws`;
+
+      try {
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (!active) return;
+          setWsConnected(true);
+          setWsError(null);
+          ws.send(JSON.stringify({ type: 'rooms:get' }));
+        };
+
+        ws.onmessage = (event) => {
+          if (!active) return;
+          let msg: Record<string, unknown>;
+          try {
+            msg = JSON.parse(event.data as string);
+          } catch {
+            return;
+          }
+
+          if (msg.type === 'welcome') {
+            const id = typeof msg.playerId === 'string' ? msg.playerId : null;
+            myMpIdRef.current = id;
+            setMyMpId(id);
+            if (Array.isArray(msg.rooms)) {
+              setRoomList(msg.rooms as RoomSummary[]);
+            }
+            return;
+          }
+
+          if (msg.type === 'rooms:list') {
+            if (Array.isArray(msg.rooms)) {
+              setRoomList(msg.rooms as RoomSummary[]);
+            }
+            return;
+          }
+
+          if (msg.type === 'room:error') {
+            setRoomError(typeof msg.message === 'string' ? msg.message : 'Unable to join room.');
+            return;
+          }
+
+          if (msg.type === 'room:left') {
+            mpRoomRef.current = null;
+            isMultiplayerRef.current = false;
+            setCurrentRoom(null);
+            setRoomError(null);
+            if (stateRef.current !== 'TITLE_MENU') {
+              stateRef.current = 'TITLE_MENU';
+              setGameState('TITLE_MENU');
+            }
+            return;
+          }
+
+          if (msg.type === 'room:state' && msg.room) {
+            const room = msg.room as MpRoomSnapshot;
+            const prevStatus = mpRoomRef.current?.status;
+            mpRoomRef.current = room;
+            setCurrentRoom(room);
+            setRoomError(null);
+
+            if (room.bestScore > simRef.current.bestScore) {
+              simRef.current.bestScore = room.bestScore;
+              saveBestScore(room.bestScore);
+            }
+
+            if (room.status === 'PLAYING') {
+              isMultiplayerRef.current = true;
+              setMpModalOpen(false);
+              if (prevStatus !== 'PLAYING') {
+                mpParticlesRef.current = [];
+                mpTextsRef.current = [];
+                mpHurtFlashRef.current = 0;
+                mpShakeRef.current = 0;
+                sound.playStart();
+              }
+              if (stateRef.current !== 'PLAYING') {
+                stateRef.current = 'PLAYING';
+                setGameState('PLAYING');
+              }
+
+              // Trigger sound + particles from server events
+              for (const ev of room.events) {
+                if (ev.type === 'shoot') {
+                  if (ev.playerId === myMpIdRef.current) {
+                    sound.playShoot();
+                    mpShakeRef.current = Math.max(mpShakeRef.current, 2.0);
+                  }
+                } else if (ev.type === 'hit') {
+                  sound.playHit();
+                  mpShakeRef.current = Math.max(mpShakeRef.current, 3.2);
+                  spawnBurstIn(
+                    mpParticlesRef.current,
+                    ev.x,
+                    ev.y,
+                    ['#E22B2B', '#FF5252', '#B31818', '#FFE44D'],
+                    10,
+                    90,
+                    240,
+                    true
+                  );
+                  mpTextsRef.current.push({
+                    x: ev.x,
+                    y: ev.y - 16,
+                    vy: -55,
+                    text: '+1',
+                    color: '#FFE44D',
+                    life: 0.65,
+                    maxLife: 0.65,
+                  });
+                } else if (ev.type === 'hurt') {
+                  if (ev.playerId === myMpIdRef.current) {
+                    sound.playHurt();
+                    mpHurtFlashRef.current = 0.42;
+                    mpShakeRef.current = 11;
+                  }
+                  spawnBurstIn(
+                    mpParticlesRef.current,
+                    ev.x,
+                    ev.y,
+                    ['#1E6FF5', '#8BD3FF', '#FFFFFF'],
+                    10,
+                    80,
+                    220,
+                    true
+                  );
+                } else if (ev.type === 'bandage') {
+                  mpTextsRef.current.push({
+                    x: ev.x,
+                    y: ev.y - 22,
+                    vy: -28,
+                    text: 'BANDAGE!',
+                    color: '#4ADE80',
+                    life: 0.95,
+                    maxLife: 0.95,
+                  });
+                } else if (ev.type === 'heal') {
+                  sound.playHeal();
+                  spawnBurstIn(
+                    mpParticlesRef.current,
+                    ev.x,
+                    ev.y,
+                    ['#4ADE80', '#FFFFFF', '#E22B2B'],
+                    12,
+                    70,
+                    190,
+                    true
+                  );
+                  mpTextsRef.current.push({
+                    x: ev.x,
+                    y: ev.y - 34,
+                    vy: -48,
+                    text: '+1 HEART',
+                    color: '#4ADE80',
+                    life: 0.85,
+                    maxLife: 0.85,
+                  });
+                } else if (ev.type === 'milestone') {
+                  mpTextsRef.current.push({
+                    x: ev.x,
+                    y: ev.y,
+                    vy: -18,
+                    text: 'NEW BACKGROUND!',
+                    color: '#FFFFFF',
+                    life: 1.4,
+                    maxLife: 1.4,
+                  });
+                }
+              }
+
+              // Sync HUD with local player's hearts & shared room score
+              const me = room.players.find((p) => p.id === myMpIdRef.current);
+              setHud({
+                hearts: me ? me.hearts : 0,
+                maxHearts: me ? me.maxHearts : 3,
+                score: room.score,
+                bestScore: Math.max(room.bestScore, simRef.current.bestScore),
+                kills: room.kills,
+                elapsedSeconds: room.elapsed,
+                isInvulnerable: me ? me.invulnTimer > 0 : false,
+              });
+            } else if (room.status === 'GAME_OVER') {
+              isMultiplayerRef.current = true;
+              if (prevStatus !== 'GAME_OVER') {
+                sound.playGameOver();
+                keysRef.current.clear();
+                mouseRef.current.down = false;
+              }
+              const me = room.players.find((p) => p.id === myMpIdRef.current);
+              setHud({
+                hearts: me ? me.hearts : 0,
+                maxHearts: me ? me.maxHearts : 3,
+                score: room.score,
+                bestScore: Math.max(room.bestScore, simRef.current.bestScore),
+                kills: room.kills,
+                elapsedSeconds: room.elapsed,
+                isInvulnerable: false,
+              });
+              stateRef.current = 'GAME_OVER';
+              setGameState('GAME_OVER');
+            }
+          }
+        };
+
+        ws.onclose = () => {
+          if (!active) return;
+          setWsConnected(false);
+          setWsError('Multiplayer server offline — Solo play is ready!');
+          wsRef.current = null;
+          reconnectTimer = window.setTimeout(connect, 2500);
+        };
+
+        ws.onerror = () => {
+          if (!active) return;
+          setWsConnected(false);
+          setWsError('Multiplayer server unavailable — Solo play is ready!');
+        };
+      } catch {
+        setWsConnected(false);
+        setWsError('Multiplayer unavailable on this host — Solo play is ready!');
+      }
+    };
+
+    connect();
+
+    return () => {
+      active = false;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+      wsRef.current = null;
+    };
+  }, [spawnBurstIn]);
+
+  const sendWs = useCallback((payload: unknown) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  const handleChangeName = useCallback((name: string) => {
+    setPlayerName(name);
+    try {
+      localStorage.setItem(PLAYER_NAME_KEY, name);
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleOpenMultiplayer = useCallback(() => {
+    sound.startMusic();
+    setRoomError(null);
+    sendWs({ type: 'rooms:get' });
+    setMpModalOpen(true);
+  }, [sendWs]);
+
+  const handleCreateRoom = useCallback(() => {
+    sound.startMusic();
+    setRoomError(null);
+    sendWs({ type: 'room:create', name: playerName });
+  }, [playerName, sendWs]);
+
+  const handleJoinRoom = useCallback(
+    (code: string) => {
+      sound.startMusic();
+      setRoomError(null);
+      sendWs({ type: 'room:join', code, name: playerName });
+    },
+    [playerName, sendWs]
+  );
+
+  const handleLeaveRoom = useCallback(() => {
+    sendWs({ type: 'room:leave' });
+    mpRoomRef.current = null;
+    isMultiplayerRef.current = false;
+    setCurrentRoom(null);
+    setRoomError(null);
+    stateRef.current = 'TITLE_MENU';
+    setGameState('TITLE_MENU');
+  }, [sendWs]);
+
+  const handleStartMultiplayerMatch = useCallback(() => {
+    sound.startMusic();
+    sendWs({ type: 'room:start' });
+  }, [sendWs]);
+
   const spawnTelegraphNearEdge = useCallback((immediate = false) => {
     const sim = simRef.current;
     const { width, height } = sizeRef.current;
@@ -229,19 +596,15 @@ export default function App() {
     for (let attempt = 0; attempt < 10; attempt++) {
       const side = Math.floor(Math.random() * 4);
       if (side === 0) {
-        // Left edge
         sx = padX + Math.random() * 40;
         sy = minY + Math.random() * Math.max(40, maxY - minY);
       } else if (side === 1) {
-        // Right edge
         sx = width - padX - Math.random() * 40;
         sy = minY + Math.random() * Math.max(40, maxY - minY);
       } else if (side === 2) {
-        // Bottom edge
         sx = padX + Math.random() * Math.max(80, width - padX * 2);
         sy = maxY - Math.random() * 26;
       } else {
-        // Top desert rim below horizon
         sx = padX + Math.random() * Math.max(80, width - padX * 2);
         sy = minY + Math.random() * 32;
       }
@@ -289,6 +652,13 @@ export default function App() {
   }, []);
 
   const resetAndStartGame = useCallback(() => {
+    // If in multiplayer mode, ask server to restart the room match
+    if (isMultiplayerRef.current && mpRoomRef.current) {
+      sound.startMusic();
+      sendWs({ type: 'room:restart' });
+      return;
+    }
+
     const { width, height } = sizeRef.current;
     const horizonY = getHorizonY(height);
     const startX = width * 0.5;
@@ -333,18 +703,22 @@ export default function App() {
     sim.hurtFlashAlpha = 0;
     sim.lastHudSecond = 0;
 
-    // Spawn a fresh initial set of red clones
     for (let i = 0; i < 3; i++) {
       spawnTelegraphNearEdge(true);
     }
 
+    isMultiplayerRef.current = false;
     stateRef.current = 'PLAYING';
     setGameState('PLAYING');
     syncHud();
     sound.playStart();
-  }, [spawnTelegraphNearEdge, syncHud]);
+  }, [sendWs, spawnTelegraphNearEdge, syncHud]);
 
-  const handlePause = useCallback(() => {
+  const handlePauseOrLeave = useCallback(() => {
+    if (isMultiplayerRef.current) {
+      handleLeaveRoom();
+      return;
+    }
     if (stateRef.current === 'PLAYING') {
       keysRef.current.clear();
       mouseRef.current.down = false;
@@ -354,11 +728,16 @@ export default function App() {
       stateRef.current = 'PLAYING';
       setGameState('PLAYING');
     }
-  }, []);
+  }, [handleLeaveRoom]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = sound.toggleMute();
     setMuted(nextMuted);
+  }, []);
+
+  const handleToggleMusic = useCallback(() => {
+    const nextEnabled = sound.toggleMusic();
+    setMusicEnabled(nextEnabled);
   }, []);
 
   // Seed decorative preview enemies for the Title Screen
@@ -417,7 +796,6 @@ export default function App() {
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
 
-      // Keep player inside new bounds
       const horizonY = getHorizonY(h);
       const p = simRef.current.player;
       p.x = Math.max(p.width / 2 + 12, Math.min(w - p.width / 2 - 12, p.x));
@@ -427,6 +805,12 @@ export default function App() {
     handleResize();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // Do not intercept typing inside Multiplayer name/code inputs
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') {
+        return;
+      }
+
       const code = e.code;
       if (
         code === 'ArrowUp' ||
@@ -439,13 +823,13 @@ export default function App() {
       }
 
       if (code === 'Escape' || code === 'KeyP') {
-        if (stateRef.current === 'PLAYING' || stateRef.current === 'PAUSED') {
-          handlePause();
+        if (!isMultiplayerRef.current && (stateRef.current === 'PLAYING' || stateRef.current === 'PAUSED')) {
+          handlePauseOrLeave();
           return;
         }
       }
 
-      if (stateRef.current === 'TITLE_MENU' && (code === 'Enter' || code === 'Space')) {
+      if (stateRef.current === 'TITLE_MENU' && !mpModalOpen && (code === 'Enter' || code === 'Space')) {
         resetAndStartGame();
         return;
       }
@@ -475,9 +859,11 @@ export default function App() {
 
     const onMouseDown = (e: MouseEvent) => {
       if (e.button !== 0) return;
-      // Ignore clicks on UI buttons
       const target = e.target as HTMLElement | null;
-      if (target && target.closest('button')) return;
+      if (target && target.closest('button, input, form')) return;
+
+      // Unlock Rocker's High music on first canvas interaction
+      sound.startMusic();
 
       mouseRef.current.x = e.clientX;
       mouseRef.current.y = e.clientY;
@@ -508,43 +894,50 @@ export default function App() {
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [handlePause, resetAndStartGame]);
+  }, [handlePauseOrLeave, mpModalOpen, resetAndStartGame]);
+
+  // Send multiplayer input packets at 25Hz while playing in a multiplayer room
+  useEffect(() => {
+    const interval = window.setInterval(() => {
+      if (!isMultiplayerRef.current || stateRef.current !== 'PLAYING') return;
+      const room = mpRoomRef.current;
+      const ws = wsRef.current;
+      if (!room || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+      const { width, height } = sizeRef.current;
+      const scaleX = width / MP_ARENA_WIDTH;
+      const scaleY = height / MP_ARENA_HEIGHT;
+      const arenaMouseX = mouseRef.current.x / Math.max(0.01, scaleX);
+      const arenaMouseY = mouseRef.current.y / Math.max(0.01, scaleY);
+
+      const me = room.players.find((p) => p.id === myMpIdRef.current);
+      const aimAngle = me
+        ? Math.atan2(arenaMouseY - me.y, arenaMouseX - me.x)
+        : 0;
+
+      const keys = keysRef.current;
+      ws.send(
+        JSON.stringify({
+          type: 'input',
+          input: {
+            up: keys.has('KeyW') || keys.has('ArrowUp'),
+            down: keys.has('KeyS') || keys.has('ArrowDown'),
+            left: keys.has('KeyA') || keys.has('ArrowLeft'),
+            right: keys.has('KeyD') || keys.has('ArrowRight'),
+            shoot: mouseRef.current.down || keys.has('Space'),
+            aimAngle,
+          },
+        })
+      );
+    }, 40);
+
+    return () => window.clearInterval(interval);
+  }, []);
 
   // Isolated 60fps requestAnimationFrame Simulation + Render Loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
-
-    const spawnBurst = (
-      x: number,
-      y: number,
-      colors: string[],
-      count: number,
-      speedMin: number,
-      speedMax: number,
-      outlined = true
-    ) => {
-      const sim = simRef.current;
-      for (let i = 0; i < count; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const spd = speedMin + Math.random() * (speedMax - speedMin);
-        sim.particles.push({
-          x,
-          y,
-          vx: Math.cos(angle) * spd,
-          vy: Math.sin(angle) * spd,
-          size: 6 + Math.random() * 7,
-          color: colors[i % colors.length],
-          alpha: 1,
-          life: 0.35 + Math.random() * 0.25,
-          maxLife: 0.55,
-          rotation: Math.random() * Math.PI * 2,
-          rotSpeed: (Math.random() - 0.5) * 12,
-          shape: i % 3 === 0 ? 'circle' : 'rect',
-          outlined,
-        });
-      }
-    };
 
     const fireBullet = () => {
       const sim = simRef.current;
@@ -573,7 +966,6 @@ export default function App() {
       p.squashY = 1.08;
       sim.shakeIntensity = Math.max(sim.shakeIntensity, 2.2);
 
-      // Tiny muzzle spark particles
       for (let i = 0; i < 3; i++) {
         const spread = angle + (Math.random() - 0.5) * 0.6;
         const spd = 110 + Math.random() * 120;
@@ -632,9 +1024,32 @@ export default function App() {
         }
       }
 
-      // Active gameplay simulation
-      if (currentState === 'PLAYING') {
-        // Hitstop pause for punchy impacts
+      // Multiplayer Client Visual FX Decay
+      if (isMultiplayerRef.current && currentState === 'PLAYING') {
+        mpShakeRef.current = Math.max(0, mpShakeRef.current - dt * 32);
+        mpHurtFlashRef.current = Math.max(0, mpHurtFlashRef.current - dt * 1.6);
+
+        for (let i = mpParticlesRef.current.length - 1; i >= 0; i--) {
+          const pt = mpParticlesRef.current[i];
+          pt.x += pt.vx * dt;
+          pt.y += pt.vy * dt;
+          pt.vx *= 1 - Math.min(1, dt * 4);
+          pt.vy *= 1 - Math.min(1, dt * 4);
+          pt.rotation += pt.rotSpeed * dt;
+          pt.life -= dt;
+          if (pt.life <= 0) mpParticlesRef.current.splice(i, 1);
+        }
+
+        for (let i = mpTextsRef.current.length - 1; i >= 0; i--) {
+          const tx = mpTextsRef.current[i];
+          tx.y += tx.vy * dt;
+          tx.life -= dt;
+          if (tx.life <= 0) mpTextsRef.current.splice(i, 1);
+        }
+      }
+
+      // Solo Gameplay Simulation
+      if (!isMultiplayerRef.current && currentState === 'PLAYING') {
         if (sim.hitstopTimer > 0) {
           sim.hitstopTimer = Math.max(0, sim.hitstopTimer - dt);
         } else {
@@ -642,12 +1057,10 @@ export default function App() {
           const p = sim.player;
           const keys = keysRef.current;
 
-          // Update aim angle toward mouse pointer
           if (mouseRef.current.hasMoved) {
             p.aimAngle = Math.atan2(mouseRef.current.y - p.y, mouseRef.current.x - p.x);
           }
 
-          // WASD + Arrow keys movement
           let moveX = 0;
           let moveY = 0;
           if (keys.has('KeyW') || keys.has('ArrowUp')) moveY -= 1;
@@ -667,7 +1080,6 @@ export default function App() {
           p.x += p.vx * dt;
           p.y += p.vy * dt;
 
-          // Clamp player inside sandy desert arena
           const minX = p.width / 2 + 16;
           const maxX = width - p.width / 2 - 16;
           const minY = horizonY + p.height * 0.45;
@@ -698,7 +1110,6 @@ export default function App() {
             p.walkPhase = 0;
           }
 
-          // Recover squash-and-stretch & gun recoil
           p.squashX += (1 - p.squashX) * Math.min(1, dt * 14);
           p.squashY += (1 - p.squashY) * Math.min(1, dt * 14);
           p.gunRecoil = Math.max(0, p.gunRecoil - dt * 48);
@@ -706,19 +1117,16 @@ export default function App() {
           p.invulnTimer = Math.max(0, p.invulnTimer - dt);
           p.shootCooldown = Math.max(0, p.shootCooldown - dt);
 
-          // Blink animation
           p.blinkTimer -= dt;
           if (p.blinkTimer <= 0) {
             p.isBlinking = !p.isBlinking;
             p.blinkTimer = p.isBlinking ? 0.1 : 2.2 + Math.random() * 2.5;
           }
 
-          // Shooting via Mouse Click or Spacebar
           if ((mouseRef.current.down || keys.has('Space')) && p.shootCooldown <= 0) {
             fireBullet();
           }
 
-          // Spawn telegraphs & red clones
           const difficulty = Math.min(1, sim.elapsed / 75);
           const maxClones = Math.round(9 + difficulty * 18);
           const spawnInterval = Math.max(0.42, 1.45 - difficulty * 1.0);
@@ -732,7 +1140,6 @@ export default function App() {
             sim.spawnTimer = spawnInterval;
           }
 
-          // Update telegraphs -> materialize red clone
           for (let i = sim.telegraphs.length - 1; i >= 0; i--) {
             const t = sim.telegraphs[i];
             t.timer -= dt;
@@ -751,12 +1158,11 @@ export default function App() {
                 spawnAnim: 0.2,
                 hitFlash: 0,
               });
-              spawnBurst(t.x, t.y + 12, ['#D48F44', '#C4762C'], 5, 35, 85, false);
+              spawnBurstIn(sim.particles, t.x, t.y + 12, ['#D48F44', '#C4762C'], 5, 35, 85, false);
               sim.telegraphs.splice(i, 1);
             }
           }
 
-          // Update bullets
           for (let i = sim.bullets.length - 1; i >= 0; i--) {
             const b = sim.bullets[i];
             b.prevX = b.x;
@@ -776,7 +1182,6 @@ export default function App() {
               continue;
             }
 
-            // Bullet vs Red Clone collision
             let hitIndex = -1;
             for (let j = sim.enemies.length - 1; j >= 0; j--) {
               const e = sim.enemies[j];
@@ -803,7 +1208,6 @@ export default function App() {
               sim.enemies.splice(hitIndex, 1);
               sim.bullets.splice(i, 1);
 
-              // Impact star + red cartoon chunks
               sim.particles.push({
                 x: victim.x,
                 y: victim.y,
@@ -819,7 +1223,8 @@ export default function App() {
                 shape: 'star',
                 outlined: true,
               });
-              spawnBurst(
+              spawnBurstIn(
+                sim.particles,
                 victim.x,
                 victim.y,
                 ['#E22B2B', '#FF5252', '#B31818', '#FFE44D'],
@@ -865,7 +1270,6 @@ export default function App() {
             }
           }
 
-          // Update Red Clones (chase Blue + soft separation)
           for (let i = 0; i < sim.enemies.length; i++) {
             const e = sim.enemies[i];
             e.spawnAnim = Math.min(1, e.spawnAnim + dt * 5.5);
@@ -878,7 +1282,6 @@ export default function App() {
             let steerX = dx / dist;
             let steerY = dy / dist;
 
-            // Separation from sibling clones
             for (let j = 0; j < sim.enemies.length; j++) {
               if (i === j) continue;
               const other = sim.enemies[j];
@@ -899,14 +1302,12 @@ export default function App() {
             e.x += e.vx * dt;
             e.y += e.vy * dt;
 
-            // Keep inside sandy desert bounds
             e.x = Math.max(e.width / 2 + 8, Math.min(width - e.width / 2 - 8, e.x));
             e.y = Math.max(
               horizonY + e.height * 0.42,
               Math.min(height - e.height / 2 - 8, e.y)
             );
 
-            // Enemy touches Blue Player
             if (
               p.invulnTimer <= 0 &&
               rectsOverlap(
@@ -929,15 +1330,22 @@ export default function App() {
               sim.shakeIntensity = 11;
               sim.hitstopTimer = 0.045;
 
-              // Knock enemy back so player doesn't stay trapped inside it
               const kx = (e.x - p.x) / (Math.hypot(e.x - p.x, e.y - p.y) || 1);
               const ky = (e.y - p.y) / (Math.hypot(e.x - p.x, e.y - p.y) || 1);
               e.x += kx * 44;
               e.y += ky * 44;
 
-              spawnBurst(p.x, p.y, ['#1E6FF5', '#8BD3FF', '#FFFFFF'], 10, 80, 220, true);
+              spawnBurstIn(
+                sim.particles,
+                p.x,
+                p.y,
+                ['#1E6FF5', '#8BD3FF', '#FFFFFF'],
+                10,
+                80,
+                220,
+                true
+              );
 
-              // Every time the player drops to 1 heart, drop a healing bandage
               if (prevHearts > 1 && p.hearts === 1 && sim.bandages.length === 0) {
                 const angle = Math.random() * Math.PI * 2;
                 const dropDist = 115 + Math.random() * 55;
@@ -982,7 +1390,6 @@ export default function App() {
             }
           }
 
-          // Update & collect dropped bandages
           for (let i = sim.bandages.length - 1; i >= 0; i--) {
             const band = sim.bandages[i];
             band.bobPhase += dt * 4.5;
@@ -1006,7 +1413,8 @@ export default function App() {
               p.squashY = 0.88;
               sim.bandages.splice(i, 1);
 
-              spawnBurst(
+              spawnBurstIn(
+                sim.particles,
                 band.x,
                 band.y,
                 ['#4ADE80', '#FFFFFF', '#E22B2B'],
@@ -1029,7 +1437,6 @@ export default function App() {
             }
           }
 
-          // Update particles & floating texts
           for (let i = sim.particles.length - 1; i >= 0; i--) {
             const pt = sim.particles[i];
             pt.x += pt.vx * dt;
@@ -1048,7 +1455,6 @@ export default function App() {
             if (tx.life <= 0) sim.texts.splice(i, 1);
           }
 
-          // Sync timer in HUD once per second
           const wholeSec = Math.floor(sim.elapsed);
           if (wholeSec !== sim.lastHudSecond) {
             sim.lastHudSecond = wholeSec;
@@ -1056,7 +1462,6 @@ export default function App() {
           }
         }
 
-        // Decay screen shake & hurt flash even during hitstop
         sim.shakeIntensity = Math.max(0, sim.shakeIntensity - dt * 32);
         sim.hurtFlashAlpha = Math.max(0, sim.hurtFlashAlpha - dt * 1.6);
       }
@@ -1070,60 +1475,176 @@ export default function App() {
           ctx.save();
           ctx.scale(dpr, dpr);
 
-          // Camera shake offset
-          if (sim.shakeIntensity > 0.2 && currentState === 'PLAYING') {
-            const sx = (Math.random() - 0.5) * sim.shakeIntensity * 2;
-            const sy = (Math.random() - 0.5) * sim.shakeIntensity * 2;
-            ctx.translate(sx, sy);
+          if (isMultiplayerRef.current && mpRoomRef.current) {
+            // Render Multiplayer Arena scaled cleanly to viewport
+            const room = mpRoomRef.current;
+            const scaleX = width / MP_ARENA_WIDTH;
+            const scaleY = height / MP_ARENA_HEIGHT;
+
+            ctx.save();
+            ctx.scale(scaleX, scaleY);
+
+            if (mpShakeRef.current > 0.2 && currentState === 'PLAYING') {
+              const sx = (Math.random() - 0.5) * mpShakeRef.current * 2;
+              const sy = (Math.random() - 0.5) * mpShakeRef.current * 2;
+              ctx.translate(sx, sy);
+            }
+
+            drawDesertBackground(
+              ctx,
+              MP_ARENA_WIDTH,
+              MP_ARENA_HEIGHT,
+              MP_HORIZON_Y,
+              decorRef.current,
+              room.score
+            );
+
+            for (const tele of room.telegraphs) {
+              drawSpawnTelegraph(ctx, {
+                ...tele,
+                width: 40,
+                speed: 0,
+                mood: 'angry',
+              });
+            }
+
+            for (const band of room.bandages) {
+              drawBandage(ctx, band);
+            }
+
+            const aliveTarget =
+              room.players.find((pl) => pl.id === myMpIdRef.current && pl.alive) ??
+              room.players.find((pl) => pl.alive) ??
+              room.players[0];
+
+            const drawables: { y: number; draw: () => void }[] = [
+              ...room.players.map((pl) => ({
+                y: pl.y + 31,
+                draw: () =>
+                  drawPlayer(
+                    ctx,
+                    {
+                      x: pl.x,
+                      y: pl.y,
+                      width: 46,
+                      height: 62,
+                      vx: 0,
+                      vy: 0,
+                      aimAngle: pl.aimAngle,
+                      hearts: pl.hearts,
+                      maxHearts: pl.maxHearts,
+                      invulnTimer: pl.invulnTimer,
+                      shootCooldown: 0,
+                      gunRecoil: pl.gunRecoil,
+                      muzzleFlashTimer: pl.muzzleFlashTimer,
+                      squashX: 1,
+                      squashY: 1,
+                      walkPhase: pl.walkPhase,
+                      blinkTimer: 1,
+                      isBlinking: false,
+                    },
+                    {
+                      bodyColor: pl.color,
+                      label: pl.name,
+                      isLocal: pl.id === myMpIdRef.current,
+                      knockedOut: !pl.alive,
+                    }
+                  ),
+              })),
+              ...room.enemies.map((enemy) => ({
+                y: enemy.y + enemy.height / 2,
+                draw: () =>
+                  drawEnemy(
+                    ctx,
+                    { ...enemy, vx: 0, vy: 0, speed: 0, hitFlash: 0 },
+                    aliveTarget ? aliveTarget.x : MP_ARENA_WIDTH * 0.5,
+                    aliveTarget ? aliveTarget.y : MP_ARENA_HEIGHT * 0.5
+                  ),
+              })),
+            ];
+
+            drawables.sort((a, b) => a.y - b.y);
+            for (const item of drawables) {
+              item.draw();
+            }
+
+            for (const b of room.bullets) {
+              drawBullet(ctx, {
+                x: b.x,
+                y: b.y,
+                prevX: b.prevX,
+                prevY: b.prevY,
+                vx: 0,
+                vy: 0,
+                radius: b.radius,
+                life: 1,
+              });
+            }
+
+            drawParticles(ctx, mpParticlesRef.current);
+            drawFloatingTexts(ctx, mpTextsRef.current);
+
+            if (mpHurtFlashRef.current > 0.01) {
+              ctx.fillStyle = `rgba(226, 43, 43, ${mpHurtFlashRef.current})`;
+              ctx.fillRect(0, 0, MP_ARENA_WIDTH, MP_ARENA_HEIGHT);
+            }
+
+            ctx.restore();
+            drawReticle(ctx, mouseRef.current.x, mouseRef.current.y, currentState);
+          } else {
+            // Render Solo / Title Screen Arena
+            if (sim.shakeIntensity > 0.2 && currentState === 'PLAYING') {
+              const sx = (Math.random() - 0.5) * sim.shakeIntensity * 2;
+              const sy = (Math.random() - 0.5) * sim.shakeIntensity * 2;
+              ctx.translate(sx, sy);
+            }
+
+            drawDesertBackground(
+              ctx,
+              width,
+              height,
+              horizonY,
+              decorRef.current,
+              currentState === 'TITLE_MENU' ? sim.bestScore : sim.score
+            );
+
+            for (const tele of sim.telegraphs) {
+              drawSpawnTelegraph(ctx, tele);
+            }
+
+            for (const band of sim.bandages) {
+              drawBandage(ctx, band);
+            }
+
+            const drawables: { y: number; draw: () => void }[] = [
+              {
+                y: sim.player.y + sim.player.height / 2,
+                draw: () => drawPlayer(ctx, sim.player),
+              },
+              ...sim.enemies.map((enemy) => ({
+                y: enemy.y + enemy.height / 2,
+                draw: () => drawEnemy(ctx, enemy, sim.player.x, sim.player.y),
+              })),
+            ];
+            drawables.sort((a, b) => a.y - b.y);
+            for (const item of drawables) {
+              item.draw();
+            }
+
+            for (const b of sim.bullets) {
+              drawBullet(ctx, b);
+            }
+
+            drawParticles(ctx, sim.particles);
+            drawFloatingTexts(ctx, sim.texts);
+
+            if (sim.hurtFlashAlpha > 0.01) {
+              ctx.fillStyle = `rgba(226, 43, 43, ${sim.hurtFlashAlpha})`;
+              ctx.fillRect(0, 0, width, height);
+            }
+
+            drawReticle(ctx, mouseRef.current.x, mouseRef.current.y, currentState);
           }
-
-          drawDesertBackground(
-            ctx,
-            width,
-            height,
-            horizonY,
-            decorRef.current,
-            currentState === 'TITLE_MENU' ? sim.bestScore : sim.score
-          );
-
-          for (const tele of sim.telegraphs) {
-            drawSpawnTelegraph(ctx, tele);
-          }
-
-          for (const band of sim.bandages) {
-            drawBandage(ctx, band);
-          }
-
-          // Depth-sort characters by Y coordinate for clean cartoon overlap
-          const drawables: { y: number; draw: () => void }[] = [
-            {
-              y: sim.player.y + sim.player.height / 2,
-              draw: () => drawPlayer(ctx, sim.player),
-            },
-            ...sim.enemies.map((enemy) => ({
-              y: enemy.y + enemy.height / 2,
-              draw: () => drawEnemy(ctx, enemy, sim.player.x, sim.player.y),
-            })),
-          ];
-          drawables.sort((a, b) => a.y - b.y);
-          for (const item of drawables) {
-            item.draw();
-          }
-
-          for (const b of sim.bullets) {
-            drawBullet(ctx, b);
-          }
-
-          drawParticles(ctx, sim.particles);
-          drawFloatingTexts(ctx, sim.texts);
-
-          // Hurt screen edge flash
-          if (sim.hurtFlashAlpha > 0.01) {
-            ctx.fillStyle = `rgba(226, 43, 43, ${sim.hurtFlashAlpha})`;
-            ctx.fillRect(0, 0, width, height);
-          }
-
-          drawReticle(ctx, mouseRef.current.x, mouseRef.current.y, currentState);
 
           ctx.restore();
         }
@@ -1134,7 +1655,7 @@ export default function App() {
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [spawnTelegraphNearEdge, syncHud]);
+  }, [spawnBurstIn, spawnTelegraphNearEdge, syncHud]);
 
   return (
     <main
@@ -1153,8 +1674,30 @@ export default function App() {
         <TitleScreen
           bestScore={hud.bestScore}
           muted={muted}
+          musicEnabled={musicEnabled}
+          onlineRoomCount={roomList.length}
           onStart={resetAndStartGame}
+          onOpenMultiplayer={handleOpenMultiplayer}
           onToggleMute={handleToggleMute}
+          onToggleMusic={handleToggleMusic}
+        />
+      )}
+
+      {mpModalOpen && gameState === 'TITLE_MENU' && (
+        <MultiplayerModal
+          connected={wsConnected}
+          connectionError={wsError}
+          playerId={myMpId}
+          playerName={playerName}
+          onChangeName={handleChangeName}
+          rooms={roomList}
+          currentRoom={currentRoom}
+          roomError={roomError}
+          onCreateRoom={handleCreateRoom}
+          onJoinRoom={handleJoinRoom}
+          onLeaveRoom={handleLeaveRoom}
+          onStartMatch={handleStartMultiplayerMatch}
+          onClose={() => setMpModalOpen(false)}
         />
       )}
 
@@ -1162,13 +1705,18 @@ export default function App() {
         <HudOverlay
           hud={hud}
           muted={muted}
+          musicEnabled={musicEnabled}
+          isMultiplayer={isMultiplayerRef.current}
+          roomCode={currentRoom?.code}
+          squadCount={currentRoom?.players.length ?? 1}
           onToggleMute={handleToggleMute}
-          onPause={handlePause}
+          onToggleMusic={handleToggleMusic}
+          onPauseOrLeave={handlePauseOrLeave}
         />
       )}
 
       {gameState === 'PAUSED' && (
-        <PauseModal onResume={handlePause} onRestart={resetAndStartGame} />
+        <PauseModal onResume={handlePauseOrLeave} onRestart={resetAndStartGame} />
       )}
 
       {gameState === 'GAME_OVER' && (
@@ -1177,7 +1725,9 @@ export default function App() {
           bestScore={hud.bestScore}
           kills={hud.kills}
           elapsedSeconds={hud.elapsedSeconds}
+          isMultiplayer={isMultiplayerRef.current}
           onRestart={resetAndStartGame}
+          onLeaveMultiplayer={handleLeaveRoom}
         />
       )}
     </main>
