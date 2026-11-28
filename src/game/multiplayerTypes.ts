@@ -80,6 +80,7 @@ export interface MpBullet {
 }
 
 export interface MpGameEvent {
+  seq?: number;
   type: 'shoot' | 'hit' | 'hurt' | 'heal' | 'bandage' | 'gameover' | 'milestone' | 'hardmode';
   x: number;
   y: number;

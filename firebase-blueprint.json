@@ -1,0 +1,198 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Online 4-player BLUE VS RED game room with authoritative host state",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "4-character uppercase room code",
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "hostUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the current room host",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of the room host",
+          "maxLength": 20
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["public"],
+          "description": "Room visibility for public room discovery"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["LOBBY", "PLAYING", "GAME_OVER", "CLOSED"],
+          "description": "Current lifecycle state of the multiplayer room"
+        },
+        "playerUids": {
+          "type": "array",
+          "description": "Bounded list of up to 4 connected player UIDs"
+        },
+        "score": {
+          "type": "number",
+          "description": "Current shared squad score"
+        },
+        "bestScore": {
+          "type": "number",
+          "description": "Best score achieved in this room"
+        },
+        "kills": {
+          "type": "number",
+          "description": "Total red clones eliminated"
+        },
+        "elapsed": {
+          "type": "number",
+          "description": "Elapsed match time in seconds"
+        },
+        "enemies": {
+          "type": "array",
+          "description": "Active red clone enemy snapshots"
+        },
+        "telegraphs": {
+          "type": "array",
+          "description": "Upcoming spawn telegraph snapshots"
+        },
+        "bandages": {
+          "type": "array",
+          "description": "Active bandage pickup snapshots"
+        },
+        "bullets": {
+          "type": "array",
+          "description": "Active bullet projectile snapshots"
+        },
+        "playerStates": {
+          "type": "array",
+          "description": "Authoritative per-player state snapshots (up to 4)"
+        },
+        "events": {
+          "type": "array",
+          "description": "Recent sound and visual FX events"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when room was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last room update"
+        }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "hostName",
+        "visibility",
+        "status",
+        "playerUids",
+        "score",
+        "bestScore",
+        "kills",
+        "elapsed",
+        "enemies",
+        "telegraphs",
+        "bandages",
+        "bullets",
+        "playerStates",
+        "events",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoomPlayer": {
+      "title": "RoomPlayer",
+      "description": "Per-player live input, avatar, and position state inside a room",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomId": {
+          "type": "string",
+          "description": "Parent room code",
+          "maxLength": 6,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Player display name",
+          "maxLength": 20
+        },
+        "slot": {
+          "type": "number",
+          "description": "Player slot index (0-3)"
+        },
+        "avatar": {
+          "type": "object",
+          "description": "Custom avatar configuration map"
+        },
+        "x": {
+          "type": "number",
+          "description": "Player X coordinate in 1280x720 arena"
+        },
+        "y": {
+          "type": "number",
+          "description": "Player Y coordinate in 1280x720 arena"
+        },
+        "aimAngle": {
+          "type": "number",
+          "description": "Aim direction angle in radians"
+        },
+        "shooting": {
+          "type": "boolean",
+          "description": "Whether player is currently firing"
+        },
+        "walkPhase": {
+          "type": "number",
+          "description": "Walk cycle phase"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when player joined"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest input/avatar update"
+        }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "name",
+        "slot",
+        "avatar",
+        "x",
+        "y",
+        "aimAngle",
+        "shooting",
+        "walkPhase",
+        "joinedAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Public 4-player online game rooms"
+    },
+    "/rooms/{roomId}/players/{playerId}": {
+      "schema": { "$ref": "#/entities/RoomPlayer" },
+      "description": "Live player input and avatar documents inside a room"
+    }
+  }
+}

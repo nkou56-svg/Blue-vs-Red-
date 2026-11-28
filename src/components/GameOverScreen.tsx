@@ -7,6 +7,7 @@ interface GameOverScreenProps {
   kills: number;
   elapsedSeconds: number;
   isMultiplayer?: boolean;
+  isHost?: boolean;
   avatar?: AvatarConfig;
   onRestart: () => void;
   onLeaveMultiplayer?: () => void;
@@ -78,6 +79,7 @@ export function GameOverScreen({
   kills,
   elapsedSeconds,
   isMultiplayer = false,
+  isHost = true,
   avatar = DEFAULT_AVATAR,
   onRestart,
   onLeaveMultiplayer,
@@ -157,12 +159,18 @@ export function GameOverScreen({
 
       {/* Gun-shaped Start Button near the bottom */}
       <div className="flex flex-col items-center gap-1 shrink-0">
-        <button
-          type="button"
-          onClick={onRestart}
-          aria-label="Start game"
-          className="gun-restart-btn group relative cursor-pointer rounded-2xl p-1 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066]"
-        >
+        {isMultiplayer && !isHost ? (
+          <div className="font-display rounded-2xl border-[3px] border-[#141414] bg-[#FFF6DF] px-7 py-3 text-lg font-bold text-[#7D3B16] cartoon-box">
+            WAITING FOR HOST TO START NEXT ROUND...
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={onRestart}
+              aria-label="Start game"
+              className="gun-restart-btn group relative cursor-pointer rounded-2xl p-1 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066]"
+            >
           <svg
             width="230"
             height="100"
@@ -242,6 +250,8 @@ export function GameOverScreen({
         <span className="text-xs font-bold tracking-wide text-[#FFF6DF]">
           CLICK A BUTTON OR PRESS ENTER TO PLAY
         </span>
+          </>
+        )}
       </div>
     </div>
   );

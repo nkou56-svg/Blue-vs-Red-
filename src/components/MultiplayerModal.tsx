@@ -1,15 +1,21 @@
-import { Check, Copy, Users, X } from 'lucide-react';
+import { Check, Copy, Globe, LogIn, LogOut, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { MP_MAX_PLAYERS, MpRoomSnapshot, RoomSummary } from '../game/multiplayerTypes';
 import { DEFAULT_AVATAR } from '../game/types';
 import { AvatarPreview } from './AvatarPreview';
 
 interface MultiplayerModalProps {
-  connected: boolean;
+  authReady: boolean;
+  userSignedIn: boolean;
+  userEmail: string | null;
+  authBusy: boolean;
+  busyAction: boolean;
   connectionError: string | null;
   playerId: string | null;
   playerName: string;
   onChangeName: (name: string) => void;
+  onSignIn: () => void;
+  onSignOut: () => void;
   rooms: RoomSummary[];
   currentRoom: MpRoomSnapshot | null;
   roomError: string | null;
@@ -21,11 +27,17 @@ interface MultiplayerModalProps {
 }
 
 export function MultiplayerModal({
-  connected,
+  authReady,
+  userSignedIn,
+  userEmail,
+  authBusy,
+  busyAction,
   connectionError,
   playerId,
   playerName,
   onChangeName,
+  onSignIn,
+  onSignOut,
   rooms,
   currentRoom,
   roomError,
@@ -45,6 +57,8 @@ export function MultiplayerModal({
     window.setTimeout(() => setCopied(false), 1500);
   };
 
+  const isHost = Boolean(currentRoom && playerId && currentRoom.hostId === playerId);
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#141414]/55 px-4 py-4"
@@ -61,10 +75,10 @@ export function MultiplayerModal({
             </div>
             <div>
               <h2 id="mp-modal-title" className="font-display text-2xl font-bold text-[#141414] leading-tight">
-                MULTIPLAYER
+                ONLINE MULTIPLAYER
               </h2>
               <p className="text-xs font-bold text-[#7D3B16]">
-                CO-OP DESERT SURVIVAL · MAX {MP_MAX_PLAYERS} PLAYERS
+                PLAY ONLINE WITH FRIENDS · MAX {MP_MAX_PLAYERS} PLAYERS
               </p>
             </div>
           </div>
@@ -79,9 +93,9 @@ export function MultiplayerModal({
           </button>
         </div>
 
-        {!connected && (
+        {connectionError && (
           <div className="rounded-xl border-[3px] border-[#141414] bg-[#FFE4E4] px-4 py-3 text-sm font-bold text-[#991B1B]">
-            {connectionError || 'Connecting to multiplayer server...'}
+            {connectionError}
           </div>
         )}
 
@@ -91,8 +105,35 @@ export function MultiplayerModal({
           </div>
         )}
 
-        {/* Lobby View when inside a room */}
-        {currentRoom ? (
+        {!authReady ? (
+          <div className="rounded-xl border-[3px] border-[#141414] bg-white px-4 py-6 text-center text-sm font-bold text-[#7D3B16]">
+            Connecting to online lobby...
+          </div>
+        ) : !userSignedIn ? (
+          <div className="flex flex-col items-center gap-4 rounded-2xl border-[3px] border-[#141414] bg-white px-5 py-6 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#FFE066] text-[#141414] border-[3px] border-[#141414]">
+              <Globe className="h-6 w-6" />
+            </div>
+            <div>
+              <h3 className="font-display text-xl font-bold text-[#141414]">
+                JOIN ONLINE ROOMS
+              </h3>
+              <p className="mt-1 text-xs font-bold text-[#7D3B16]">
+                Sign in with Google to create rooms, invite friends with a code, and play together online anywhere!
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={onSignIn}
+              className="font-display flex items-center gap-2 rounded-xl bg-[#1E6FF5] px-6 py-3 text-lg font-bold text-white cartoon-btn hover:bg-[#175DD4] disabled:opacity-50 cursor-pointer"
+            >
+              <LogIn className="h-5 w-5" />
+              <span>{authBusy ? 'SIGNING IN...' : 'SIGN IN WITH GOOGLE'}</span>
+            </button>
+          </div>
+        ) : currentRoom ? (
+          /* Lobby View when inside a room */
           <div className="flex flex-col gap-4">
             {/* Room Code Bar */}
             <div className="flex items-center justify-between rounded-xl border-[3px] border-[#141414] bg-white px-4 py-3">
@@ -127,7 +168,7 @@ export function MultiplayerModal({
                   );
                 }
                 const isMe = player.id === playerId;
-                const isHost = player.id === currentRoom.hostId;
+                const slotIsHost = player.id === currentRoom.hostId;
                 return (
                   <div
                     key={player.id}
@@ -144,7 +185,7 @@ export function MultiplayerModal({
                       </div>
                       <div className="text-[11px] font-bold text-[#7D3B16]">
                         {isMe ? 'YOU' : `P${slotIdx + 1}`}
-                        {isHost ? ' · HOST' : ''}
+                        {slotIsHost ? ' · HOST' : ''}
                       </div>
                     </div>
                   </div>
@@ -160,18 +201,40 @@ export function MultiplayerModal({
               >
                 LEAVE
               </button>
-              <button
-                type="button"
-                onClick={onStartMatch}
-                className="font-display flex-1 rounded-xl bg-[#FFE066] px-6 py-3 text-xl font-bold text-[#141414] cartoon-btn hover:bg-[#FFD43B] cursor-pointer whitespace-nowrap"
-              >
-                START GAME ({currentRoom.players.length}/{MP_MAX_PLAYERS})
-              </button>
+              {isHost ? (
+                <button
+                  type="button"
+                  disabled={busyAction}
+                  onClick={onStartMatch}
+                  className="font-display flex-1 rounded-xl bg-[#FFE066] px-6 py-3 text-xl font-bold text-[#141414] cartoon-btn hover:bg-[#FFD43B] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  START GAME ({currentRoom.players.length}/{MP_MAX_PLAYERS})
+                </button>
+              ) : (
+                <div className="font-display flex-1 rounded-xl border-[3px] border-[#141414] bg-white px-4 py-3 text-center text-sm font-bold text-[#7D3B16]">
+                  WAITING FOR HOST TO START... ({currentRoom.players.length}/{MP_MAX_PLAYERS})
+                </div>
+              )}
             </div>
           </div>
         ) : (
           /* Browse / Join / Create View */
           <div className="flex flex-col gap-4">
+            {/* Signed-in strip */}
+            <div className="flex items-center justify-between rounded-xl border-[2.5px] border-[#141414] bg-[#DCFCE7] px-3.5 py-2 text-xs font-bold text-[#14532D]">
+              <span className="truncate">
+                ONLINE · {userEmail || 'Signed in'}
+              </span>
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#141414] border-2 border-[#141414] cursor-pointer hover:bg-[#FFF6DF]"
+              >
+                <LogOut className="h-3 w-3" />
+                SIGN OUT
+              </button>
+            </div>
+
             {/* Player Name */}
             <label className="flex flex-col gap-1">
               <span className="text-xs font-bold tracking-wide text-[#7D3B16]">YOUR NAME</span>
@@ -189,17 +252,17 @@ export function MultiplayerModal({
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <button
                 type="button"
-                disabled={!connected}
+                disabled={busyAction}
                 onClick={onCreateRoom}
                 className="font-display flex-1 rounded-xl bg-[#FFE066] px-5 py-3 text-lg font-bold text-[#141414] cartoon-btn hover:bg-[#FFD43B] disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
-                CREATE ROOM
+                {busyAction ? 'CREATING...' : 'CREATE ROOM'}
               </button>
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (joinCode.trim() && connected) {
+                  if (joinCode.trim() && !busyAction) {
                     onJoinRoom(joinCode.trim().toUpperCase());
                   }
                 }}
@@ -216,7 +279,7 @@ export function MultiplayerModal({
                 />
                 <button
                   type="submit"
-                  disabled={!connected || !joinCode.trim()}
+                  disabled={busyAction || !joinCode.trim()}
                   className="font-display rounded-xl bg-[#1E6FF5] px-5 py-2.5 text-base font-bold text-white cartoon-btn hover:bg-[#175DD4] disabled:opacity-50 cursor-pointer whitespace-nowrap"
                 >
                   JOIN
@@ -260,7 +323,7 @@ export function MultiplayerModal({
 
                         <button
                           type="button"
-                          disabled={!connected || isFull}
+                          disabled={busyAction || isFull}
                           onClick={() => onJoinRoom(rm.code)}
                           className="font-display rounded-xl bg-[#1E6FF5] px-4 py-2 text-sm font-bold text-white cartoon-btn hover:bg-[#175DD4] disabled:bg-slate-300 disabled:text-slate-600 cursor-pointer whitespace-nowrap"
                         >

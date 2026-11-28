@@ -1,3 +1,4 @@
+import { User, onAuthStateChanged } from 'firebase/auth';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AvatarModal } from './components/AvatarModal';
 import { GameOverScreen } from './components/GameOverScreen';
@@ -5,10 +6,27 @@ import { HudOverlay } from './components/HudOverlay';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { PauseModal } from './components/PauseModal';
 import { TitleScreen } from './components/TitleScreen';
+import { auth, signInWithGoogle, signOutUser } from './firebase';
+import {
+  CloudPlayerInputDoc,
+  CloudRoomDoc,
+  HostCloudMatchSim,
+  cloudRoomToSnapshot,
+  createCloudRoom,
+  getSpawnPos,
+  joinCloudRoom,
+  leaveCloudRoom,
+  subscribePublicRooms,
+  subscribeRoom,
+  subscribeRoomPlayerDoc,
+  syncHostLobbyState,
+  updateMyCloudPlayer,
+} from './game/cloudMultiplayer';
 import {
   MP_ARENA_HEIGHT,
   MP_ARENA_WIDTH,
   MP_HORIZON_Y,
+  MpGameEvent,
   MpRoomSnapshot,
   RoomSummary,
 } from './game/multiplayerTypes';
@@ -169,24 +187,45 @@ export default function App() {
     isInvulnerable: false,
   }));
 
-  // Custom Avatar & Multiplayer UI & WebSocket state
+  // Custom Avatar & Cloud Multiplayer UI / Auth state
   const [avatar, setAvatar] = useState<AvatarConfig>(() => loadAvatar());
   const [avatarModalOpen, setAvatarModalOpen] = useState<boolean>(false);
   const [mpModalOpen, setMpModalOpen] = useState<boolean>(false);
   const [mpMenuOpen, setMpMenuOpen] = useState<boolean>(false);
-  const [wsConnected, setWsConnected] = useState<boolean>(false);
-  const [wsError, setWsError] = useState<string | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [mpBusy, setMpBusy] = useState<boolean>(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [myMpId, setMyMpId] = useState<string | null>(null);
   const [playerName, setPlayerName] = useState<string>(() => loadPlayerName());
   const [roomList, setRoomList] = useState<RoomSummary[]>([]);
+  const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [currentRoom, setCurrentRoom] = useState<MpRoomSnapshot | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
 
   const avatarRef = useRef<AvatarConfig>(avatar);
-  const wsRef = useRef<WebSocket | null>(null);
+  const playerNameRef = useRef<string>(playerName);
   const myMpIdRef = useRef<string | null>(null);
   const mpRoomRef = useRef<MpRoomSnapshot | null>(null);
+  const cloudRoomDocRef = useRef<CloudRoomDoc | null>(null);
+  const playerDocsRef = useRef<Map<string, CloudPlayerInputDoc>>(new Map());
+  const hostSimRef = useRef<HostCloudMatchSim | null>(null);
   const isMultiplayerRef = useRef<boolean>(false);
+  const lastEventSeqRef = useRef<number>(0);
+  const localMpPosRef = useRef<{
+    x: number;
+    y: number;
+    aimAngle: number;
+    walkPhase: number;
+    shooting: boolean;
+  }>({
+    x: MP_ARENA_WIDTH * 0.5,
+    y: MP_ARENA_HEIGHT * 0.56,
+    aimAngle: 0,
+    walkPhase: 0,
+    shooting: false,
+  });
   const mpParticlesRef = useRef<Particle[]>([]);
   const mpTextsRef = useRef<FloatingText[]>([]);
   const mpHurtFlashRef = useRef<number>(0);
@@ -311,269 +350,394 @@ export default function App() {
     []
   );
 
-  // Connect WebSocket for 4-player multiplayer
-  useEffect(() => {
-    let active = true;
-    let reconnectTimer: number | null = null;
+  const processMpEvents = useCallback(
+    (events: MpGameEvent[]) => {
+      for (const ev of events) {
+        const seq = ev.seq ?? 0;
+        if (seq > 0 && seq <= lastEventSeqRef.current) continue;
+        if (seq > lastEventSeqRef.current) {
+          lastEventSeqRef.current = seq;
+        }
 
-    const connect = () => {
-      if (!active) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
-
-      try {
-        const ws = new WebSocket(wsUrl);
-        wsRef.current = ws;
-
-        ws.onopen = () => {
-          if (!active) return;
-          setWsConnected(true);
-          setWsError(null);
-          ws.send(JSON.stringify({ type: 'rooms:get' }));
-        };
-
-        ws.onmessage = (event) => {
-          if (!active) return;
-          let msg: Record<string, unknown>;
-          try {
-            msg = JSON.parse(event.data as string);
-          } catch {
-            return;
+        if (ev.type === 'shoot') {
+          if (ev.playerId === myMpIdRef.current) {
+            sound.playShoot();
+            mpShakeRef.current = Math.max(mpShakeRef.current, 2.0);
           }
-
-          if (msg.type === 'welcome') {
-            const id = typeof msg.playerId === 'string' ? msg.playerId : null;
-            myMpIdRef.current = id;
-            setMyMpId(id);
-            if (Array.isArray(msg.rooms)) {
-              setRoomList(msg.rooms as RoomSummary[]);
-            }
-            return;
+        } else if (ev.type === 'hit') {
+          sound.playHit();
+          mpShakeRef.current = Math.max(mpShakeRef.current, 3.2);
+          spawnBurstIn(
+            mpParticlesRef.current,
+            ev.x,
+            ev.y,
+            ['#E22B2B', '#FF5252', '#B31818', '#FFE44D'],
+            10,
+            90,
+            240,
+            true
+          );
+          mpTextsRef.current.push({
+            x: ev.x,
+            y: ev.y - 16,
+            vy: -55,
+            text: '+1',
+            color: '#FFE44D',
+            life: 0.65,
+            maxLife: 0.65,
+          });
+        } else if (ev.type === 'hurt') {
+          if (ev.playerId === myMpIdRef.current) {
+            sound.playHurt();
+            mpHurtFlashRef.current = 0.42;
+            mpShakeRef.current = 11;
           }
-
-          if (msg.type === 'rooms:list') {
-            if (Array.isArray(msg.rooms)) {
-              setRoomList(msg.rooms as RoomSummary[]);
-            }
-            return;
-          }
-
-          if (msg.type === 'room:error') {
-            setRoomError(typeof msg.message === 'string' ? msg.message : 'Unable to join room.');
-            return;
-          }
-
-          if (msg.type === 'room:left') {
-            mpRoomRef.current = null;
-            isMultiplayerRef.current = false;
-            setCurrentRoom(null);
-            setRoomError(null);
-            if (stateRef.current !== 'TITLE_MENU') {
-              stateRef.current = 'TITLE_MENU';
-              setGameState('TITLE_MENU');
-            }
-            return;
-          }
-
-          if (msg.type === 'room:state' && msg.room) {
-            const room = msg.room as MpRoomSnapshot;
-            const prevStatus = mpRoomRef.current?.status;
-            mpRoomRef.current = room;
-            setCurrentRoom(room);
-            setRoomError(null);
-
-            if (room.bestScore > simRef.current.bestScore) {
-              simRef.current.bestScore = room.bestScore;
-              saveBestScore(room.bestScore);
-            }
-
-            if (room.status === 'PLAYING') {
-              isMultiplayerRef.current = true;
-              setMpModalOpen(false);
-              if (prevStatus !== 'PLAYING') {
-                mpParticlesRef.current = [];
-                mpTextsRef.current = [];
-                mpHurtFlashRef.current = 0;
-                mpShakeRef.current = 0;
-                sound.playStart();
-              }
-              if (stateRef.current !== 'PLAYING') {
-                stateRef.current = 'PLAYING';
-                setGameState('PLAYING');
-              }
-
-              // Trigger sound + particles from server events
-              for (const ev of room.events) {
-                if (ev.type === 'shoot') {
-                  if (ev.playerId === myMpIdRef.current) {
-                    sound.playShoot();
-                    mpShakeRef.current = Math.max(mpShakeRef.current, 2.0);
-                  }
-                } else if (ev.type === 'hit') {
-                  sound.playHit();
-                  mpShakeRef.current = Math.max(mpShakeRef.current, 3.2);
-                  spawnBurstIn(
-                    mpParticlesRef.current,
-                    ev.x,
-                    ev.y,
-                    ['#E22B2B', '#FF5252', '#B31818', '#FFE44D'],
-                    10,
-                    90,
-                    240,
-                    true
-                  );
-                  mpTextsRef.current.push({
-                    x: ev.x,
-                    y: ev.y - 16,
-                    vy: -55,
-                    text: '+1',
-                    color: '#FFE44D',
-                    life: 0.65,
-                    maxLife: 0.65,
-                  });
-                } else if (ev.type === 'hurt') {
-                  if (ev.playerId === myMpIdRef.current) {
-                    sound.playHurt();
-                    mpHurtFlashRef.current = 0.42;
-                    mpShakeRef.current = 11;
-                  }
-                  spawnBurstIn(
-                    mpParticlesRef.current,
-                    ev.x,
-                    ev.y,
-                    ['#1E6FF5', '#8BD3FF', '#FFFFFF'],
-                    10,
-                    80,
-                    220,
-                    true
-                  );
-                } else if (ev.type === 'bandage') {
-                  mpTextsRef.current.push({
-                    x: ev.x,
-                    y: ev.y - 22,
-                    vy: -28,
-                    text: 'BANDAGE!',
-                    color: '#4ADE80',
-                    life: 0.95,
-                    maxLife: 0.95,
-                  });
-                } else if (ev.type === 'heal') {
-                  sound.playHeal();
-                  spawnBurstIn(
-                    mpParticlesRef.current,
-                    ev.x,
-                    ev.y,
-                    ['#4ADE80', '#FFFFFF', '#E22B2B'],
-                    12,
-                    70,
-                    190,
-                    true
-                  );
-                  mpTextsRef.current.push({
-                    x: ev.x,
-                    y: ev.y - 34,
-                    vy: -48,
-                    text: '+1 HEART',
-                    color: '#4ADE80',
-                    life: 0.85,
-                    maxLife: 0.85,
-                  });
-                } else if (ev.type === 'milestone') {
-                  mpTextsRef.current.push({
-                    x: ev.x,
-                    y: ev.y,
-                    vy: -18,
-                    text: 'NEW BACKGROUND!',
-                    color: '#FFFFFF',
-                    life: 1.4,
-                    maxLife: 1.4,
-                  });
-                } else if (ev.type === 'hardmode') {
-                  mpTextsRef.current.push({
-                    x: ev.x,
-                    y: ev.y,
-                    vy: -16,
-                    text: '100+ HARD MODE!',
-                    color: '#FF5252',
-                    life: 1.8,
-                    maxLife: 1.8,
-                  });
-                }
-              }
-
-              // Sync HUD with local player's hearts & shared room score
-              const me = room.players.find((p) => p.id === myMpIdRef.current);
-              setHud({
-                hearts: me ? me.hearts : 0,
-                maxHearts: me ? me.maxHearts : 3,
-                score: room.score,
-                bestScore: Math.max(room.bestScore, simRef.current.bestScore),
-                kills: room.kills,
-                elapsedSeconds: room.elapsed,
-                isInvulnerable: me ? me.invulnTimer > 0 : false,
-              });
-            } else if (room.status === 'GAME_OVER') {
-              isMultiplayerRef.current = true;
-              setMpMenuOpen(false);
-              if (prevStatus !== 'GAME_OVER') {
-                sound.playGameOver();
-                keysRef.current.clear();
-                mouseRef.current.down = false;
-              }
-              const me = room.players.find((p) => p.id === myMpIdRef.current);
-              setHud({
-                hearts: me ? me.hearts : 0,
-                maxHearts: me ? me.maxHearts : 3,
-                score: room.score,
-                bestScore: Math.max(room.bestScore, simRef.current.bestScore),
-                kills: room.kills,
-                elapsedSeconds: room.elapsed,
-                isInvulnerable: false,
-              });
-              stateRef.current = 'GAME_OVER';
-              setGameState('GAME_OVER');
-            }
-          }
-        };
-
-        ws.onclose = () => {
-          if (!active) return;
-          setWsConnected(false);
-          setWsError('Multiplayer server offline — Solo play is ready!');
-          wsRef.current = null;
-          reconnectTimer = window.setTimeout(connect, 2500);
-        };
-
-        ws.onerror = () => {
-          if (!active) return;
-          setWsConnected(false);
-          setWsError('Multiplayer server unavailable — Solo play is ready!');
-        };
-      } catch {
-        setWsConnected(false);
-        setWsError('Multiplayer unavailable on this host — Solo play is ready!');
+          spawnBurstIn(
+            mpParticlesRef.current,
+            ev.x,
+            ev.y,
+            ['#1E6FF5', '#8BD3FF', '#FFFFFF'],
+            10,
+            80,
+            220,
+            true
+          );
+        } else if (ev.type === 'bandage') {
+          mpTextsRef.current.push({
+            x: ev.x,
+            y: ev.y - 22,
+            vy: -28,
+            text: 'BANDAGE!',
+            color: '#4ADE80',
+            life: 0.95,
+            maxLife: 0.95,
+          });
+        } else if (ev.type === 'heal') {
+          sound.playHeal();
+          spawnBurstIn(
+            mpParticlesRef.current,
+            ev.x,
+            ev.y,
+            ['#4ADE80', '#FFFFFF', '#E22B2B'],
+            12,
+            70,
+            190,
+            true
+          );
+          mpTextsRef.current.push({
+            x: ev.x,
+            y: ev.y - 34,
+            vy: -48,
+            text: '+1 HEART',
+            color: '#4ADE80',
+            life: 0.85,
+            maxLife: 0.85,
+          });
+        } else if (ev.type === 'milestone') {
+          mpTextsRef.current.push({
+            x: ev.x,
+            y: ev.y,
+            vy: -18,
+            text: 'NEW BACKGROUND!',
+            color: '#FFFFFF',
+            life: 1.4,
+            maxLife: 1.4,
+          });
+        } else if (ev.type === 'hardmode') {
+          mpTextsRef.current.push({
+            x: ev.x,
+            y: ev.y,
+            vy: -16,
+            text: '100+ HARD MODE!',
+            color: '#FF5252',
+            life: 1.8,
+            maxLife: 1.8,
+          });
+        }
       }
-    };
+    },
+    [spawnBurstIn]
+  );
 
-    connect();
+  // Track Firebase Authentication state for online multiplayer
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      myMpIdRef.current = user?.uid ?? null;
+      setMyMpId(user?.uid ?? null);
+      setAuthReady(true);
+
+      if (!user) {
+        setRoomList([]);
+        setActiveRoomCode(null);
+        cloudRoomDocRef.current = null;
+        mpRoomRef.current = null;
+        hostSimRef.current = null;
+        playerDocsRef.current.clear();
+        isMultiplayerRef.current = false;
+        setCurrentRoom(null);
+        setMpMenuOpen(false);
+        if (stateRef.current !== 'TITLE_MENU') {
+          stateRef.current = 'TITLE_MENU';
+          setGameState('TITLE_MENU');
+        }
+      } else if (playerNameRef.current === 'Blue Hero' && user.displayName) {
+        const firstWord = user.displayName.trim().split(/\s+/)[0]?.slice(0, 14);
+        if (firstWord) {
+          setPlayerName(firstWord);
+          playerNameRef.current = firstWord;
+        }
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Subscribe to public online rooms while signed in
+  useEffect(() => {
+    if (!authUser) {
+      setRoomList([]);
+      return;
+    }
+    const unsub = subscribePublicRooms((rooms) => {
+      setRoomList(rooms);
+      setConnectionError(null);
+    });
+    return () => unsub();
+  }, [authUser]);
+
+  // Subscribe to the active room document
+  useEffect(() => {
+    if (!activeRoomCode || !authUser) return;
+    const uid = authUser.uid;
+    const unsub = subscribeRoom(activeRoomCode, (roomDoc) => {
+      if (!roomDoc || !roomDoc.playerUids.includes(uid) || roomDoc.status === 'CLOSED') {
+        cloudRoomDocRef.current = null;
+        mpRoomRef.current = null;
+        hostSimRef.current = null;
+        playerDocsRef.current.clear();
+        isMultiplayerRef.current = false;
+        setActiveRoomCode(null);
+        setCurrentRoom(null);
+        setMpMenuOpen(false);
+        if (stateRef.current !== 'TITLE_MENU') {
+          stateRef.current = 'TITLE_MENU';
+          setGameState('TITLE_MENU');
+        }
+        return;
+      }
+
+      const prevStatus = mpRoomRef.current?.status;
+      cloudRoomDocRef.current = roomDoc;
+      const snapshot = cloudRoomToSnapshot(roomDoc);
+
+      if (snapshot.bestScore > simRef.current.bestScore) {
+        simRef.current.bestScore = snapshot.bestScore;
+        saveBestScore(snapshot.bestScore);
+      }
+
+      const isLocalHostSimActive =
+        roomDoc.hostUid === uid &&
+        roomDoc.status === 'PLAYING' &&
+        hostSimRef.current !== null &&
+        hostSimRef.current.code === roomDoc.code;
+
+      if (!isLocalHostSimActive) {
+        mpRoomRef.current = snapshot;
+        setCurrentRoom(snapshot);
+      }
+      setRoomError(null);
+
+      if (roomDoc.status === 'PLAYING') {
+        isMultiplayerRef.current = true;
+        setMpModalOpen(false);
+        const mySlot = Math.max(0, roomDoc.playerUids.indexOf(uid));
+
+        if (prevStatus !== 'PLAYING') {
+          const spawn = getSpawnPos(mySlot);
+          localMpPosRef.current = {
+            x: spawn.x,
+            y: spawn.y,
+            aimAngle: 0,
+            walkPhase: 0,
+            shooting: false,
+          };
+          lastEventSeqRef.current = 0;
+          mpParticlesRef.current = [];
+          mpTextsRef.current = [];
+          mpHurtFlashRef.current = 0;
+          mpShakeRef.current = 0;
+          sound.playStart();
+        }
+
+        // If host changed mid-match, take over authoritative simulation
+        if (roomDoc.hostUid === uid && !hostSimRef.current) {
+          const sim = new HostCloudMatchSim(
+            roomDoc.code,
+            uid,
+            roomDoc.playerUids,
+            playerDocsRef.current,
+            Math.max(roomDoc.bestScore, simRef.current.bestScore),
+            roomDoc.playerStates
+          );
+          sim.score = roomDoc.score;
+          sim.kills = roomDoc.kills;
+          sim.elapsed = roomDoc.elapsed;
+          sim.enemies = roomDoc.enemies.map((e) => ({
+            ...e,
+            speed: e.speed ?? 135,
+          }));
+          sim.telegraphs = roomDoc.telegraphs.map((t) => ({
+            ...t,
+            width: t.width ?? 40,
+            speed: t.speed ?? 135,
+            mood: t.mood ?? 'angry',
+          }));
+          sim.bandages = roomDoc.bandages.map((b) => ({ ...b }));
+          sim.players = sim.players.map((p) => {
+            const existing = roomDoc.playerStates.find((ep) => ep.id === p.id);
+            return existing
+              ? {
+                  ...p,
+                  x: existing.x,
+                  y: existing.y,
+                  aimAngle: existing.aimAngle,
+                  hearts: existing.hearts,
+                  maxHearts: existing.maxHearts,
+                  invulnTimer: existing.invulnTimer,
+                  kills: existing.kills,
+                  score: existing.score,
+                  alive: existing.alive,
+                }
+              : p;
+          });
+          const maxSeq = roomDoc.events.reduce(
+            (acc, ev) => Math.max(acc, ev.seq ?? 0),
+            0
+          );
+          sim.nextEventSeq = maxSeq + 1;
+          lastEventSeqRef.current = Math.max(lastEventSeqRef.current, maxSeq);
+          hostSimRef.current = sim;
+        }
+
+        if (stateRef.current !== 'PLAYING') {
+          stateRef.current = 'PLAYING';
+          setGameState('PLAYING');
+        }
+
+        if (!isLocalHostSimActive) {
+          processMpEvents(snapshot.events);
+          const me = snapshot.players.find((p) => p.id === uid);
+          setHud({
+            hearts: me ? me.hearts : 0,
+            maxHearts: me ? me.maxHearts : 3,
+            score: snapshot.score,
+            bestScore: Math.max(snapshot.bestScore, simRef.current.bestScore),
+            kills: snapshot.kills,
+            elapsedSeconds: snapshot.elapsed,
+            isInvulnerable: me ? me.invulnTimer > 0 : false,
+          });
+        }
+      } else if (roomDoc.status === 'GAME_OVER') {
+        hostSimRef.current = null;
+        isMultiplayerRef.current = true;
+        setMpMenuOpen(false);
+        if (prevStatus !== 'GAME_OVER') {
+          sound.playGameOver();
+          keysRef.current.clear();
+          mouseRef.current.down = false;
+        }
+        const me = snapshot.players.find((p) => p.id === uid);
+        setHud({
+          hearts: me ? me.hearts : 0,
+          maxHearts: me ? me.maxHearts : 3,
+          score: snapshot.score,
+          bestScore: Math.max(snapshot.bestScore, simRef.current.bestScore),
+          kills: snapshot.kills,
+          elapsedSeconds: snapshot.elapsed,
+          isInvulnerable: false,
+        });
+        stateRef.current = 'GAME_OVER';
+        setGameState('GAME_OVER');
+      } else {
+        hostSimRef.current = null;
+      }
+    });
+
+    return () => unsub();
+  }, [activeRoomCode, authUser, processMpEvents]);
+
+  // Host subscribes individually to each joined player's subcollection doc
+  const rosterKey = currentRoom?.players.map((p) => p.id).join(',') ??
+    cloudRoomDocRef.current?.playerUids.join(',') ??
+    '';
+  const currentHostUid = cloudRoomDocRef.current?.hostUid ?? currentRoom?.hostId ?? '';
+  useEffect(() => {
+    const uid = authUser?.uid;
+    const roomDoc = cloudRoomDocRef.current;
+    if (!activeRoomCode || !uid || !roomDoc || roomDoc.hostUid !== uid) {
+      playerDocsRef.current.clear();
+      return;
+    }
+
+    const uids = [...roomDoc.playerUids];
+    const unsubs = uids.map((memberUid) =>
+      subscribeRoomPlayerDoc(activeRoomCode, memberUid, (pDoc) => {
+        if (pDoc) {
+          playerDocsRef.current.set(memberUid, pDoc);
+        } else {
+          playerDocsRef.current.delete(memberUid);
+        }
+        const latestRoom = cloudRoomDocRef.current;
+        if (
+          latestRoom &&
+          latestRoom.hostUid === uid &&
+          latestRoom.status === 'LOBBY'
+        ) {
+          void syncHostLobbyState(activeRoomCode, latestRoom, playerDocsRef.current);
+        }
+      })
+    );
+
+    if (roomDoc.status === 'LOBBY') {
+      void syncHostLobbyState(activeRoomCode, roomDoc, playerDocsRef.current);
+    }
 
     return () => {
-      active = false;
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      wsRef.current?.close();
-      wsRef.current = null;
+      for (const unsub of unsubs) unsub();
     };
-  }, [spawnBurstIn]);
+  }, [activeRoomCode, authUser?.uid, currentHostUid, rosterKey]);
 
-  const sendWs = useCallback((payload: unknown) => {
-    const ws = wsRef.current;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(payload));
+  const handleSignIn = useCallback(async () => {
+    sound.startMusic();
+    setAuthBusy(true);
+    setConnectionError(null);
+    setRoomError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setRoomError('Sign-in popup was closed. Click Sign In to continue.');
+      } else if (msg.includes('popup-blocked')) {
+        setRoomError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      } else {
+        setRoomError('Google Sign-In failed. Please try again.');
+      }
+    } finally {
+      setAuthBusy(false);
     }
   }, []);
 
+  const handleSignOut = useCallback(async () => {
+    if (activeRoomCode && authUser) {
+      await leaveCloudRoom(activeRoomCode, authUser.uid);
+    }
+    await signOutUser();
+  }, [activeRoomCode, authUser]);
+
   const handleChangeName = useCallback((name: string) => {
     setPlayerName(name);
+    playerNameRef.current = name;
     try {
       localStorage.setItem(PLAYER_NAME_KEY, name);
     } catch {
@@ -590,50 +754,159 @@ export default function App() {
       } catch {
         // Ignore storage errors
       }
-      if (mpRoomRef.current) {
-        sendWs({ type: 'avatar:update', avatar: next });
+      const roomDoc = cloudRoomDocRef.current;
+      if (activeRoomCode && authUser && roomDoc) {
+        const slot = Math.max(0, roomDoc.playerUids.indexOf(authUser.uid));
+        void updateMyCloudPlayer(activeRoomCode, authUser.uid, {
+          name: playerNameRef.current,
+          slot,
+          avatar: next,
+          x: localMpPosRef.current.x,
+          y: localMpPosRef.current.y,
+          aimAngle: localMpPosRef.current.aimAngle,
+          shooting: localMpPosRef.current.shooting,
+          walkPhase: localMpPosRef.current.walkPhase,
+        });
       }
     },
-    [sendWs]
+    [activeRoomCode, authUser]
   );
+
+  // Sync name edits to Firestore player doc while in lobby (debounced)
+  useEffect(() => {
+    const roomDoc = cloudRoomDocRef.current;
+    if (!activeRoomCode || !authUser || !roomDoc || roomDoc.status !== 'LOBBY') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const latest = cloudRoomDocRef.current;
+      if (!latest) return;
+      const slot = Math.max(0, latest.playerUids.indexOf(authUser.uid));
+      void updateMyCloudPlayer(activeRoomCode, authUser.uid, {
+        name: playerName,
+        slot,
+        avatar: avatarRef.current,
+        x: localMpPosRef.current.x,
+        y: localMpPosRef.current.y,
+        aimAngle: localMpPosRef.current.aimAngle,
+        shooting: false,
+        walkPhase: 0,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [activeRoomCode, authUser, playerName]);
 
   const handleOpenMultiplayer = useCallback(() => {
     sound.startMusic();
     setRoomError(null);
-    sendWs({ type: 'rooms:get' });
     setMpModalOpen(true);
-  }, [sendWs]);
+  }, []);
 
-  const handleCreateRoom = useCallback(() => {
+  const handleCreateRoom = useCallback(async () => {
+    if (!authUser) return;
     sound.startMusic();
     setRoomError(null);
-    sendWs({ type: 'room:create', name: playerName, avatar: avatarRef.current });
-  }, [playerName, sendWs]);
+    setMpBusy(true);
+    try {
+      const code = await createCloudRoom(authUser.uid, playerNameRef.current, avatarRef.current);
+      setActiveRoomCode(code);
+    } catch (err) {
+      setRoomError(err instanceof Error ? err.message : 'Could not create room.');
+    } finally {
+      setMpBusy(false);
+    }
+  }, [authUser]);
 
   const handleJoinRoom = useCallback(
-    (code: string) => {
+    async (code: string) => {
+      if (!authUser) return;
       sound.startMusic();
       setRoomError(null);
-      sendWs({ type: 'room:join', code, name: playerName, avatar: avatarRef.current });
+      setMpBusy(true);
+      try {
+        const joinedCode = await joinCloudRoom(
+          code,
+          authUser.uid,
+          playerNameRef.current,
+          avatarRef.current
+        );
+        setActiveRoomCode(joinedCode);
+      } catch (err) {
+        setRoomError(err instanceof Error ? err.message : 'Could not join room.');
+      } finally {
+        setMpBusy(false);
+      }
     },
-    [playerName, sendWs]
+    [authUser]
   );
 
-  const handleLeaveRoom = useCallback(() => {
-    sendWs({ type: 'room:leave' });
+  const handleLeaveRoom = useCallback(async () => {
+    const code = activeRoomCode;
+    const uid = authUser?.uid;
+    hostSimRef.current = null;
+    cloudRoomDocRef.current = null;
     mpRoomRef.current = null;
+    playerDocsRef.current.clear();
     isMultiplayerRef.current = false;
+    setActiveRoomCode(null);
     setMpMenuOpen(false);
     setCurrentRoom(null);
     setRoomError(null);
     stateRef.current = 'TITLE_MENU';
     setGameState('TITLE_MENU');
-  }, [sendWs]);
 
-  const handleStartMultiplayerMatch = useCallback(() => {
+    if (code && uid) {
+      await leaveCloudRoom(code, uid);
+    }
+  }, [activeRoomCode, authUser]);
+
+  const handleStartMultiplayerMatch = useCallback(async () => {
+    const roomDoc = cloudRoomDocRef.current;
+    if (!authUser || !roomDoc || roomDoc.hostUid !== authUser.uid) return;
     sound.startMusic();
-    sendWs({ type: 'room:start' });
-  }, [sendWs]);
+    setMpBusy(true);
+    setRoomError(null);
+    try {
+      const mySlot = Math.max(0, roomDoc.playerUids.indexOf(authUser.uid));
+      const spawn = getSpawnPos(mySlot);
+      localMpPosRef.current = {
+        x: spawn.x,
+        y: spawn.y,
+        aimAngle: 0,
+        walkPhase: 0,
+        shooting: false,
+      };
+      lastEventSeqRef.current = 0;
+      mpParticlesRef.current = [];
+      mpTextsRef.current = [];
+      mpHurtFlashRef.current = 0;
+      mpShakeRef.current = 0;
+
+      const sim = new HostCloudMatchSim(
+        roomDoc.code,
+        authUser.uid,
+        roomDoc.playerUids,
+        playerDocsRef.current,
+        Math.max(roomDoc.bestScore, simRef.current.bestScore),
+        roomDoc.playerStates
+      );
+      hostSimRef.current = sim;
+      const snap = sim.toSnapshot();
+      mpRoomRef.current = snap;
+      setCurrentRoom(snap);
+      isMultiplayerRef.current = true;
+      setMpModalOpen(false);
+      setMpMenuOpen(false);
+      stateRef.current = 'PLAYING';
+      setGameState('PLAYING');
+      sound.playStart();
+      await sim.flushToFirestore();
+    } catch {
+      setRoomError('Could not start match. Please try again.');
+    } finally {
+      setMpBusy(false);
+    }
+  }, [authUser]);
 
   const spawnTelegraphNearEdge = useCallback((immediate = false) => {
     const sim = simRef.current;
@@ -707,10 +980,11 @@ export default function App() {
   }, []);
 
   const resetAndStartGame = useCallback(() => {
-    // If in multiplayer mode, ask server to restart the room match
-    if (isMultiplayerRef.current && mpRoomRef.current) {
-      sound.startMusic();
-      sendWs({ type: 'room:restart' });
+    // If in multiplayer mode, only host restarts the cloud room match
+    if (isMultiplayerRef.current && cloudRoomDocRef.current) {
+      if (cloudRoomDocRef.current.hostUid === myMpIdRef.current) {
+        void handleStartMultiplayerMatch();
+      }
       return;
     }
 
@@ -767,7 +1041,7 @@ export default function App() {
     setGameState('PLAYING');
     syncHud();
     sound.playStart();
-  }, [sendWs, spawnTelegraphNearEdge, syncHud]);
+  }, [handleStartMultiplayerMatch, spawnTelegraphNearEdge, syncHud]);
 
   const handlePauseOrLeave = useCallback(() => {
     if (isMultiplayerRef.current) {
@@ -955,7 +1229,11 @@ export default function App() {
         return;
       }
 
-      if (stateRef.current === 'GAME_OVER' && code === 'Enter') {
+      if (
+        stateRef.current === 'GAME_OVER' &&
+        code === 'Enter' &&
+        (!isMultiplayerRef.current || mpRoomRef.current?.hostId === myMpIdRef.current)
+      ) {
         resetAndStartGame();
         return;
       }
@@ -1017,48 +1295,13 @@ export default function App() {
     };
   }, [avatarModalOpen, handlePauseOrLeave, mpModalOpen, resetAndStartGame]);
 
-  // Send multiplayer input packets at 25Hz while playing in a multiplayer room
-  useEffect(() => {
-    const interval = window.setInterval(() => {
-      if (!isMultiplayerRef.current || stateRef.current !== 'PLAYING') return;
-      const room = mpRoomRef.current;
-      const ws = wsRef.current;
-      if (!room || !ws || ws.readyState !== WebSocket.OPEN) return;
-
-      const { width, height } = sizeRef.current;
-      const scaleX = width / MP_ARENA_WIDTH;
-      const scaleY = height / MP_ARENA_HEIGHT;
-      const arenaMouseX = mouseRef.current.x / Math.max(0.01, scaleX);
-      const arenaMouseY = mouseRef.current.y / Math.max(0.01, scaleY);
-
-      const me = room.players.find((p) => p.id === myMpIdRef.current);
-      const aimAngle = me
-        ? Math.atan2(arenaMouseY - me.y, arenaMouseX - me.x)
-        : 0;
-
-      const keys = keysRef.current;
-      ws.send(
-        JSON.stringify({
-          type: 'input',
-          input: {
-            up: keys.has('KeyW') || keys.has('ArrowUp'),
-            down: keys.has('KeyS') || keys.has('ArrowDown'),
-            left: keys.has('KeyA') || keys.has('ArrowLeft'),
-            right: keys.has('KeyD') || keys.has('ArrowRight'),
-            shoot: mouseRef.current.down || keys.has('Space'),
-            aimAngle,
-          },
-        })
-      );
-    }, 40);
-
-    return () => window.clearInterval(interval);
-  }, []);
-
   // Isolated 60fps requestAnimationFrame Simulation + Render Loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
+    let hostSyncAccum = 0;
+    let clientSyncAccum = 0;
+    let lastClientSent = { x: 0, y: 0, aim: 0, shooting: false };
 
     const fireBullet = () => {
       const sim = simRef.current;
@@ -1145,8 +1388,127 @@ export default function App() {
         }
       }
 
-      // Multiplayer Client Visual FX Decay
+      // Cloud Multiplayer Client Input, Host Simulation, & Visual FX Decay
       if (isMultiplayerRef.current && currentState === 'PLAYING') {
+        const myUid = myMpIdRef.current;
+        const roomDoc = cloudRoomDocRef.current;
+        const baseRoom = mpRoomRef.current;
+        const me = baseRoom?.players.find((p) => p.id === myUid);
+
+        if (me?.alive && !mpMenuOpen) {
+          const keys = keysRef.current;
+          let moveX = 0;
+          let moveY = 0;
+          if (keys.has('KeyW') || keys.has('ArrowUp')) moveY -= 1;
+          if (keys.has('KeyS') || keys.has('ArrowDown')) moveY += 1;
+          if (keys.has('KeyA') || keys.has('ArrowLeft')) moveX -= 1;
+          if (keys.has('KeyD') || keys.has('ArrowRight')) moveX += 1;
+
+          if (moveX !== 0 && moveY !== 0) {
+            const inv = 1 / Math.SQRT2;
+            moveX *= inv;
+            moveY *= inv;
+          }
+
+          const lp = localMpPosRef.current;
+          lp.x = Math.max(39, Math.min(MP_ARENA_WIDTH - 39, lp.x + moveX * 315 * dt));
+          lp.y = Math.max(
+            MP_HORIZON_Y + 28,
+            Math.min(MP_ARENA_HEIGHT - 45, lp.y + moveY * 315 * dt)
+          );
+          lp.walkPhase = moveX !== 0 || moveY !== 0 ? lp.walkPhase + dt * 15 : 0;
+
+          if (mouseRef.current.hasMoved) {
+            const scaleX = width / MP_ARENA_WIDTH;
+            const scaleY = height / MP_ARENA_HEIGHT;
+            const arenaMouseX = mouseRef.current.x / Math.max(0.01, scaleX);
+            const arenaMouseY = mouseRef.current.y / Math.max(0.01, scaleY);
+            lp.aimAngle = Math.atan2(arenaMouseY - lp.y, arenaMouseX - lp.x);
+          }
+          lp.shooting = mouseRef.current.down || keys.has('Space');
+        } else {
+          localMpPosRef.current.shooting = false;
+          localMpPosRef.current.walkPhase = 0;
+        }
+
+        if (hostSimRef.current && roomDoc && myUid && roomDoc.hostUid === myUid) {
+          const hostSim = hostSimRef.current;
+          hostSim.syncRoster(roomDoc.playerUids, playerDocsRef.current, {
+            x: localMpPosRef.current.x,
+            y: localMpPosRef.current.y,
+            aimAngle: localMpPosRef.current.aimAngle,
+            shooting: localMpPosRef.current.shooting,
+            walkPhase: localMpPosRef.current.walkPhase,
+            name: playerNameRef.current,
+            avatar: avatarRef.current,
+          });
+          const statusChanged = hostSim.step(dt);
+          const snap = hostSim.toSnapshot();
+          mpRoomRef.current = snap;
+          processMpEvents(snap.events);
+
+          if (snap.bestScore > sim.bestScore) {
+            sim.bestScore = snap.bestScore;
+            saveBestScore(snap.bestScore);
+          }
+
+          const hostMe = snap.players.find((p) => p.id === myUid);
+          setHud({
+            hearts: hostMe ? hostMe.hearts : 0,
+            maxHearts: hostMe ? hostMe.maxHearts : 3,
+            score: snap.score,
+            bestScore: Math.max(snap.bestScore, sim.bestScore),
+            kills: snap.kills,
+            elapsedSeconds: snap.elapsed,
+            isInvulnerable: hostMe ? hostMe.invulnTimer > 0 : false,
+          });
+
+          hostSyncAccum += dt;
+          if (statusChanged || hostSyncAccum >= 0.11) {
+            hostSyncAccum = 0;
+            void hostSim.flushToFirestore();
+          }
+
+          if (statusChanged && hostSim.status === 'GAME_OVER') {
+            hostSimRef.current = null;
+            sound.playGameOver();
+            keysRef.current.clear();
+            mouseRef.current.down = false;
+            setCurrentRoom(snap);
+            stateRef.current = 'GAME_OVER';
+            setGameState('GAME_OVER');
+          }
+        } else if (roomDoc && myUid && roomDoc.hostUid !== myUid) {
+          // Non-host player pushes position, aim, and shooting to their own subdoc
+          const lp = localMpPosRef.current;
+          const shootChanged = lp.shooting !== lastClientSent.shooting;
+          const moved =
+            Math.hypot(lp.x - lastClientSent.x, lp.y - lastClientSent.y) > 2 ||
+            Math.abs(lp.aimAngle - lastClientSent.aim) > 0.04;
+          clientSyncAccum += dt;
+
+          if (shootChanged || (moved && clientSyncAccum >= 0.085) || clientSyncAccum >= 0.35) {
+            clientSyncAccum = 0;
+            lastClientSent = {
+              x: lp.x,
+              y: lp.y,
+              aim: lp.aimAngle,
+              shooting: lp.shooting,
+            };
+            const slot = Math.max(0, roomDoc.playerUids.indexOf(myUid));
+            void updateMyCloudPlayer(roomDoc.code, myUid, {
+              name: playerNameRef.current,
+              slot,
+              avatar: avatarRef.current,
+              x: lp.x,
+              y: lp.y,
+              aimAngle: lp.aimAngle,
+              shooting: lp.shooting,
+              walkPhase: lp.walkPhase,
+            });
+          }
+        }
+
         mpShakeRef.current = Math.max(0, mpShakeRef.current - dt * 32);
         mpHurtFlashRef.current = Math.max(0, mpHurtFlashRef.current - dt * 1.6);
 
@@ -1660,40 +2022,49 @@ export default function App() {
               room.players[0];
 
             const drawables: { y: number; draw: () => void }[] = [
-              ...room.players.map((pl) => ({
-                y: pl.y + 31,
-                draw: () =>
-                  drawPlayer(
-                    ctx,
-                    {
-                      x: pl.x,
-                      y: pl.y,
-                      width: 46,
-                      height: 62,
-                      vx: 0,
-                      vy: 0,
-                      aimAngle: pl.aimAngle,
-                      hearts: pl.hearts,
-                      maxHearts: pl.maxHearts,
-                      invulnTimer: pl.invulnTimer,
-                      shootCooldown: 0,
-                      gunRecoil: pl.gunRecoil,
-                      muzzleFlashTimer: pl.muzzleFlashTimer,
-                      squashX: 1,
-                      squashY: 1,
-                      walkPhase: pl.walkPhase,
-                      blinkTimer: 1,
-                      isBlinking: false,
-                    },
-                    {
-                      avatar: pl.avatar ?? { ...DEFAULT_AVATAR, color: pl.color },
-                      bodyColor: pl.avatar?.color ?? pl.color,
-                      label: pl.name,
-                      isLocal: pl.id === myMpIdRef.current,
-                      knockedOut: !pl.alive,
-                    }
-                  ),
-              })),
+              ...room.players.map((pl) => {
+                const isMe = pl.id === myMpIdRef.current;
+                const useLocalPrediction =
+                  isMe && pl.alive && currentState === 'PLAYING' && !hostSimRef.current;
+                const px = useLocalPrediction ? localMpPosRef.current.x : pl.x;
+                const py = useLocalPrediction ? localMpPosRef.current.y : pl.y;
+                const pAim = useLocalPrediction ? localMpPosRef.current.aimAngle : pl.aimAngle;
+                const pWalk = useLocalPrediction ? localMpPosRef.current.walkPhase : pl.walkPhase;
+                return {
+                  y: py + 31,
+                  draw: () =>
+                    drawPlayer(
+                      ctx,
+                      {
+                        x: px,
+                        y: py,
+                        width: 46,
+                        height: 62,
+                        vx: 0,
+                        vy: 0,
+                        aimAngle: pAim,
+                        hearts: pl.hearts,
+                        maxHearts: pl.maxHearts,
+                        invulnTimer: pl.invulnTimer,
+                        shootCooldown: 0,
+                        gunRecoil: pl.gunRecoil,
+                        muzzleFlashTimer: pl.muzzleFlashTimer,
+                        squashX: 1,
+                        squashY: 1,
+                        walkPhase: pWalk,
+                        blinkTimer: 1,
+                        isBlinking: false,
+                      },
+                      {
+                        avatar: pl.avatar ?? { ...DEFAULT_AVATAR, color: pl.color },
+                        bodyColor: pl.avatar?.color ?? pl.color,
+                        label: pl.name,
+                        isLocal: isMe,
+                        knockedOut: !pl.alive,
+                      }
+                    ),
+                };
+              }),
               ...room.enemies.map((enemy) => ({
                 y: enemy.y + enemy.height / 2,
                 draw: () =>
@@ -1798,7 +2169,7 @@ export default function App() {
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [spawnBurstIn, spawnTelegraphNearEdge, syncHud]);
+  }, [mpMenuOpen, processMpEvents, spawnBurstIn, spawnTelegraphNearEdge, syncHud]);
 
   return (
     <main
@@ -1841,18 +2212,24 @@ export default function App() {
 
       {mpModalOpen && gameState === 'TITLE_MENU' && (
         <MultiplayerModal
-          connected={wsConnected}
-          connectionError={wsError}
+          authReady={authReady}
+          userSignedIn={Boolean(authUser)}
+          userEmail={authUser?.email ?? null}
+          authBusy={authBusy}
+          busyAction={mpBusy}
+          connectionError={connectionError}
           playerId={myMpId}
           playerName={playerName}
           onChangeName={handleChangeName}
+          onSignIn={() => void handleSignIn()}
+          onSignOut={() => void handleSignOut()}
           rooms={roomList}
           currentRoom={currentRoom}
           roomError={roomError}
-          onCreateRoom={handleCreateRoom}
-          onJoinRoom={handleJoinRoom}
-          onLeaveRoom={handleLeaveRoom}
-          onStartMatch={handleStartMultiplayerMatch}
+          onCreateRoom={() => void handleCreateRoom()}
+          onJoinRoom={(code) => void handleJoinRoom(code)}
+          onLeaveRoom={() => void handleLeaveRoom()}
+          onStartMatch={() => void handleStartMultiplayerMatch()}
           onClose={() => setMpModalOpen(false)}
         />
       )}
@@ -1887,9 +2264,10 @@ export default function App() {
           kills={hud.kills}
           elapsedSeconds={hud.elapsedSeconds}
           isMultiplayer={isMultiplayerRef.current}
+          isHost={!isMultiplayerRef.current || currentRoom?.hostId === myMpId}
           avatar={avatar}
           onRestart={resetAndStartGame}
-          onLeaveMultiplayer={handleLeaveRoom}
+          onLeaveMultiplayer={() => void handleLeaveRoom()}
         />
       )}
     </main>

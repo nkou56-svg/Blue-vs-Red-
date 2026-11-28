@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 4 && code.size() <= 6 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidAvatar(av) {
+      return av is map
+        && av.keys().hasAll(['color', 'hat', 'eyes', 'mouth', 'gun'])
+        && av.keys().hasOnly(['color', 'hat', 'eyes', 'mouth', 'gun'])
+        && av.color is string && av.color.size() == 7 && av.color.matches('^#[0-9A-Fa-f]{6}$')
+        && av.hat is string && av.hat.size() <= 20 && av.hat in ['none', 'cowboy', 'crown', 'bandana', 'spikes', 'headphones']
+        && av.eyes is string && av.eyes.size() <= 20 && av.eyes in ['oval', 'cool', 'happy', 'fierce', 'stars']
+        && av.mouth is string && av.mouth.size() <= 20 && av.mouth in ['smile', 'grin', 'smirk', 'open', 'mustache']
+        && av.gun is string && av.gun.size() <= 20 && av.gun in ['classic', 'gold', 'crimson', 'cyber'];
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'code', 'hostUid', 'hostName', 'visibility', 'status', 'playerUids',
+          'score', 'bestScore', 'kills', 'elapsed',
+          'enemies', 'telegraphs', 'bandages', 'bullets', 'playerStates', 'events',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'hostUid', 'hostName', 'visibility', 'status', 'playerUids',
+          'score', 'bestScore', 'kills', 'elapsed',
+          'enemies', 'telegraphs', 'bandages', 'bullets', 'playerStates', 'events',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidRoomCode(data.code) && data.code == roomId
+        && isValidId(data.hostUid)
+        && data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 20
+        && data.visibility is string && data.visibility.size() <= 10 && data.visibility == 'public'
+        && data.status is string && data.status.size() <= 16 && data.status in ['LOBBY', 'PLAYING', 'GAME_OVER', 'CLOSED']
+        && data.playerUids is list && data.playerUids.size() >= 1 && data.playerUids.size() <= 4
+        && data.playerUids[0] is string && data.hostUid in data.playerUids
+        && data.score is number && data.score >= 0
+        && data.bestScore is number && data.bestScore >= 0
+        && data.kills is number && data.kills >= 0
+        && data.elapsed is number && data.elapsed >= 0
+        && data.enemies is list && data.enemies.size() <= 160 && (data.enemies.size() == 0 || data.enemies[0] is map)
+        && data.telegraphs is list && data.telegraphs.size() <= 50 && (data.telegraphs.size() == 0 || data.telegraphs[0] is map)
+        && data.bandages is list && data.bandages.size() <= 10 && (data.bandages.size() == 0 || data.bandages[0] is map)
+        && data.bullets is list && data.bullets.size() <= 160 && (data.bullets.size() == 0 || data.bullets[0] is map)
+        && data.playerStates is list && data.playerStates.size() <= 4 && (data.playerStates.size() == 0 || data.playerStates[0] is map)
+        && data.events is list && data.events.size() <= 50 && (data.events.size() == 0 || data.events[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoomPlayer(data, roomId, playerId) {
+      return data.keys().hasAll([
+          'uid', 'roomId', 'name', 'slot', 'avatar',
+          'x', 'y', 'aimAngle', 'shooting', 'walkPhase',
+          'joinedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'roomId', 'name', 'slot', 'avatar',
+          'x', 'y', 'aimAngle', 'shooting', 'walkPhase',
+          'joinedAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == playerId
+        && isValidRoomCode(data.roomId) && data.roomId == roomId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 20
+        && data.slot is number && data.slot >= 0 && data.slot <= 3
+        && isValidAvatar(data.avatar)
+        && data.x is number && data.y is number && data.aimAngle is number
+        && data.shooting is bool
+        && data.walkPhase is number
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isVerifiedUser() && isValidId(roomId);
+      allow list: if isVerifiedUser() && existing().visibility == 'public';
+
+      allow create: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().hostUid == request.auth.uid
+        && incoming().playerUids.size() == 1
+        && incoming().playerUids[0] == request.auth.uid
+        && incoming().status == 'LOBBY'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && existing().status != 'CLOSED'
+        && incoming().code == existing().code
+        && incoming().visibility == existing().visibility
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Host updates authoritative match snapshot or room state
+          (
+            existing().hostUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'hostUid', 'hostName', 'status', 'playerUids',
+              'score', 'bestScore', 'kills', 'elapsed',
+              'enemies', 'telegraphs', 'bandages', 'bullets', 'playerStates', 'events',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Action 2: Player atomically joins room (max 4 players)
+          (
+            !(request.auth.uid in existing().playerUids)
+            && existing().playerUids.size() < 4
+            && incoming().playerUids.size() == existing().playerUids.size() + 1
+            && request.auth.uid in incoming().playerUids
+            && incoming().playerUids.hasAll(existing().playerUids)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
+          )
+          ||
+          // Action 3: Player atomically leaves room (transfers host if host leaves)
+          (
+            request.auth.uid in existing().playerUids
+            && !(request.auth.uid in incoming().playerUids)
+            && incoming().playerUids.size() == existing().playerUids.size() - 1
+            && existing().playerUids.hasAll(incoming().playerUids)
+            && (
+              existing().hostUid != request.auth.uid
+                ? (incoming().hostUid == existing().hostUid && incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'updatedAt']))
+                : (incoming().hostUid in incoming().playerUids && incoming().diff(existing()).affectedKeys().hasOnly(['playerUids', 'hostUid', 'hostName', 'updatedAt']))
+            )
+            && !existsAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid))
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(roomId)
+        && existing().hostUid == request.auth.uid
+        && existing().playerUids.size() <= 1;
+
+      match /players/{playerId} {
+        allow get: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids;
+
+        allow create: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && isValidRoomPlayer(incoming(), roomId, playerId)
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/rooms/$(roomId))
+          && request.auth.uid in getAfter(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids;
+
+        allow update: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && isValidRoomPlayer(incoming(), roomId, playerId)
+          && incoming().uid == existing().uid
+          && incoming().roomId == existing().roomId
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'slot', 'avatar', 'x', 'y', 'aimAngle', 'shooting', 'walkPhase', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/rooms/$(roomId))
+          && request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.playerUids;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(roomId)
+          && isValidId(playerId)
+          && playerId == request.auth.uid
+          && exists(/databases/$(database)/documents/rooms/$(roomId));
+      }
+    }
+  }
+}
