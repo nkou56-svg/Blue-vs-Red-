@@ -1,9 +1,16 @@
 interface PauseModalProps {
+  isMultiplayer?: boolean;
   onResume: () => void;
   onRestart: () => void;
+  onBackToLobby: () => void;
 }
 
-export function PauseModal({ onResume, onRestart }: PauseModalProps) {
+export function PauseModal({
+  isMultiplayer = false,
+  onResume,
+  onRestart,
+  onBackToLobby,
+}: PauseModalProps) {
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center bg-[#141414]/45 px-4"
@@ -19,16 +26,25 @@ export function PauseModal({ onResume, onRestart }: PauseModalProps) {
           <button
             type="button"
             onClick={onResume}
-            className="font-display w-full rounded-xl bg-[#FFE066] px-6 py-3 text-xl font-bold text-[#141414] cartoon-btn hover:bg-[#FFD43B] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
+            className="font-display w-full rounded-xl bg-[#FFE066] px-6 py-3 text-xl font-bold text-[#141414] cartoon-btn hover:bg-[#FFD43B] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] cursor-pointer"
           >
             RESUME
           </button>
+          {!isMultiplayer && (
+            <button
+              type="button"
+              onClick={onRestart}
+              className="font-display w-full rounded-xl bg-[#FFFFFF] px-6 py-3 text-lg font-bold text-[#141414] cartoon-btn hover:bg-[#F3E8CC] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] cursor-pointer"
+            >
+              RESTART
+            </button>
+          )}
           <button
             type="button"
-            onClick={onRestart}
-            className="font-display w-full rounded-xl bg-[#FFFFFF] px-6 py-3 text-lg font-bold text-[#141414] cartoon-btn hover:bg-[#F3E8CC] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
+            onClick={onBackToLobby}
+            className="font-display w-full rounded-xl bg-[#1E6FF5] px-6 py-3 text-lg font-bold text-white cartoon-btn hover:bg-[#175DD4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066] cursor-pointer"
           >
-            RESTART
+            BACK TO LOBBY
           </button>
         </div>
       </div>

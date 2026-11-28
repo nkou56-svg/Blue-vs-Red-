@@ -1,4 +1,4 @@
-import { LogOut, Music, Pause, Users, Volume2, VolumeX } from 'lucide-react';
+import { Music, Pause, Users, Volume2, VolumeX } from 'lucide-react';
 import { HudSnapshot } from '../game/types';
 
 interface HudOverlayProps {
@@ -143,11 +143,11 @@ export function HudOverlay({
         <button
           type="button"
           onClick={onPauseOrLeave}
-          aria-label={isMultiplayer ? 'Leave multiplayer room' : 'Pause game'}
-          title={isMultiplayer ? 'Leave Room' : 'Pause (Esc)'}
+          aria-label="Pause or go back to lobby"
+          title="Pause / Lobby (Esc)"
           className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#FFE066] text-[#141414] cartoon-btn cursor-pointer focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5]"
         >
-          {isMultiplayer ? <LogOut className="h-5 w-5" /> : <Pause className="h-5 w-5" />}
+          <Pause className="h-5 w-5" />
         </button>
       </div>
     </div>

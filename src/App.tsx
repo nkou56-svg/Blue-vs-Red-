@@ -173,6 +173,7 @@ export default function App() {
   const [avatar, setAvatar] = useState<AvatarConfig>(() => loadAvatar());
   const [avatarModalOpen, setAvatarModalOpen] = useState<boolean>(false);
   const [mpModalOpen, setMpModalOpen] = useState<boolean>(false);
+  const [mpMenuOpen, setMpMenuOpen] = useState<boolean>(false);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [wsError, setWsError] = useState<string | null>(null);
   const [myMpId, setMyMpId] = useState<string | null>(null);
@@ -513,6 +514,7 @@ export default function App() {
               });
             } else if (room.status === 'GAME_OVER') {
               isMultiplayerRef.current = true;
+              setMpMenuOpen(false);
               if (prevStatus !== 'GAME_OVER') {
                 sound.playGameOver();
                 keysRef.current.clear();
@@ -621,6 +623,7 @@ export default function App() {
     sendWs({ type: 'room:leave' });
     mpRoomRef.current = null;
     isMultiplayerRef.current = false;
+    setMpMenuOpen(false);
     setCurrentRoom(null);
     setRoomError(null);
     stateRef.current = 'TITLE_MENU';
@@ -768,7 +771,9 @@ export default function App() {
 
   const handlePauseOrLeave = useCallback(() => {
     if (isMultiplayerRef.current) {
-      handleLeaveRoom();
+      keysRef.current.clear();
+      mouseRef.current.down = false;
+      setMpMenuOpen((prev) => !prev);
       return;
     }
     if (stateRef.current === 'PLAYING') {
@@ -780,7 +785,66 @@ export default function App() {
       stateRef.current = 'PLAYING';
       setGameState('PLAYING');
     }
-  }, [handleLeaveRoom]);
+  }, []);
+
+  const handleBackToLobby = useCallback(() => {
+    keysRef.current.clear();
+    mouseRef.current.down = false;
+    if (isMultiplayerRef.current) {
+      handleLeaveRoom();
+      return;
+    }
+
+    const { width, height } = sizeRef.current;
+    const horizonY = getHorizonY(height);
+    const sim = simRef.current;
+    sim.player.x = width * 0.5;
+    sim.player.y = horizonY + (height - horizonY) * 0.56;
+    sim.player.hearts = 3;
+    sim.player.invulnTimer = 0;
+    sim.player.gunRecoil = 0;
+    sim.player.muzzleFlashTimer = 0;
+    sim.telegraphs = [];
+    sim.bandages = [];
+    sim.bullets = [];
+    sim.particles = [];
+    sim.texts = [];
+    sim.hurtFlashAlpha = 0;
+    sim.shakeIntensity = 0;
+    sim.enemies = [
+      {
+        id: sim.nextEntityId++,
+        x: width * 0.22,
+        y: horizonY + (height - horizonY) * 0.45,
+        width: 40,
+        height: 54,
+        vx: 0,
+        vy: 0,
+        speed: 0,
+        mood: 'angry',
+        wobblePhase: 0.4,
+        spawnAnim: 1,
+        hitFlash: 0,
+      },
+      {
+        id: sim.nextEntityId++,
+        x: width * 0.78,
+        y: horizonY + (height - horizonY) * 0.52,
+        width: 38,
+        height: 52,
+        vx: 0,
+        vy: 0,
+        speed: 0,
+        mood: 'mischievous',
+        wobblePhase: 2.1,
+        spawnAnim: 1,
+        hitFlash: 0,
+      },
+    ];
+    stateRef.current = 'TITLE_MENU';
+    setGameState('TITLE_MENU');
+    syncHud();
+  }, [handleLeaveRoom, syncHud]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = sound.toggleMute();
@@ -875,7 +939,7 @@ export default function App() {
       }
 
       if (code === 'Escape' || code === 'KeyP') {
-        if (!isMultiplayerRef.current && (stateRef.current === 'PLAYING' || stateRef.current === 'PAUSED')) {
+        if (stateRef.current === 'PLAYING' || stateRef.current === 'PAUSED') {
           handlePauseOrLeave();
           return;
         }
@@ -1739,7 +1803,7 @@ export default function App() {
   return (
     <main
       className={`relative h-screen w-screen overflow-hidden ${
-        gameState === 'PLAYING' ? 'cursor-none' : 'cursor-default'
+        gameState === 'PLAYING' && !mpMenuOpen ? 'cursor-none' : 'cursor-default'
       }`}
     >
       {/* Isolated full-viewport game canvas */}
@@ -1807,8 +1871,13 @@ export default function App() {
         />
       )}
 
-      {gameState === 'PAUSED' && (
-        <PauseModal onResume={handlePauseOrLeave} onRestart={resetAndStartGame} />
+      {(gameState === 'PAUSED' || (gameState === 'PLAYING' && mpMenuOpen)) && (
+        <PauseModal
+          isMultiplayer={isMultiplayerRef.current}
+          onResume={handlePauseOrLeave}
+          onRestart={resetAndStartGame}
+          onBackToLobby={handleBackToLobby}
+        />
       )}
 
       {gameState === 'GAME_OVER' && (
