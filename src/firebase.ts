@@ -1,8 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
+  UserCredential,
   getAuth,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
@@ -15,8 +18,38 @@ export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export async function signInWithGoogle() {
-  return signInWithPopup(auth, googleProvider);
+export const firebaseProjectId = firebaseConfig.projectId;
+
+export async function completeRedirectSignIn(): Promise<UserCredential | null> {
+  try {
+    return await getRedirectResult(auth);
+  } catch (error) {
+    console.error('Redirect sign-in error:', error);
+    throw error;
+  }
+}
+
+export async function signInWithGoogle(): Promise<UserCredential | null> {
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (error: unknown) {
+    const code =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+
+    // If popup was blocked in a top-level window (e.g., mobile/Vercel), fall back to redirect
+    const isTopWindow = typeof window !== 'undefined' && window.self === window.top;
+    if (
+      isTopWindow &&
+      (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment')
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+
+    throw error;
+  }
 }
 
 export async function signOutUser() {

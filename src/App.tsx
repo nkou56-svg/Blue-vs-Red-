@@ -6,7 +6,13 @@ import { HudOverlay } from './components/HudOverlay';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { PauseModal } from './components/PauseModal';
 import { TitleScreen } from './components/TitleScreen';
-import { auth, signInWithGoogle, signOutUser } from './firebase';
+import {
+  auth,
+  completeRedirectSignIn,
+  firebaseProjectId,
+  signInWithGoogle,
+  signOutUser,
+} from './firebase';
 import {
   CloudPlayerInputDoc,
   CloudRoomDoc,
@@ -461,6 +467,21 @@ export default function App() {
 
   // Track Firebase Authentication state for online multiplayer
   useEffect(() => {
+    void completeRedirectSignIn().catch((err) => {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/unauthorized-domain') {
+        const host = typeof window !== 'undefined' ? window.location.hostname : '';
+        setRoomError(
+          `Domain "${host}" needs to be added to Firebase Authorized Domains in project "${firebaseProjectId}".`
+        );
+      } else if (code) {
+        setRoomError(`Google Sign-In failed (${code}). Please try again.`);
+      }
+    });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       myMpIdRef.current = user?.uid ?? null;
@@ -708,20 +729,45 @@ export default function App() {
   }, [activeRoomCode, authUser?.uid, currentHostUid, rosterKey]);
 
   const handleSignIn = useCallback(async () => {
+    // Trigger Google popup immediately inside user click gesture
+    const signInPromise = signInWithGoogle();
     sound.startMusic();
     setAuthBusy(true);
     setConnectionError(null);
     setRoomError(null);
     try {
-      await signInWithGoogle();
-    } catch (err) {
+      const cred = await signInPromise;
+      if (cred?.user) {
+        setAuthUser(cred.user);
+        myMpIdRef.current = cred.user.uid;
+        setMyMpId(cred.user.uid);
+      }
+    } catch (err: unknown) {
+      console.error('Google Sign-In error:', err);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
       const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('popup-closed-by-user')) {
-        setRoomError('Sign-in popup was closed. Click Sign In to continue.');
-      } else if (msg.includes('popup-blocked')) {
-        setRoomError('Sign-in popup was blocked by your browser. Please allow popups and try again.');
+      if (code === 'auth/popup-closed-by-user' || msg.includes('popup-closed-by-user')) {
+        setRoomError('Sign-in window was closed. Click SIGN IN WITH GOOGLE to finish signing in.');
+      } else if (code === 'auth/cancelled-popup-request') {
+        setRoomError('Sign-in was interrupted. Click SIGN IN WITH GOOGLE again.');
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setRoomError(
+          'Your browser blocked the Google Sign-In popup. Please allow popups for this site and click SIGN IN WITH GOOGLE again.'
+        );
+      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setRoomError(
+          `Google Sign-In needs "${host}" added to Firebase Authorized Domains (project: ${firebaseProjectId}).`
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setRoomError(
+          `Google Sign-In is not enabled yet in Firebase Authentication for project "${firebaseProjectId}".`
+        );
       } else {
-        setRoomError('Google Sign-In failed. Please try again.');
+        setRoomError(`Google Sign-In failed${code ? ` (${code})` : ''}. Please try again.`);
       }
     } finally {
       setAuthBusy(false);

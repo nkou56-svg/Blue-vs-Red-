@@ -99,7 +99,7 @@ export function MultiplayerModal({
           </div>
         )}
 
-        {roomError && (
+        {roomError && userSignedIn && (
           <div className="rounded-xl border-[3px] border-[#141414] bg-[#FFE4E4] px-4 py-2.5 text-sm font-bold text-[#991B1B]">
             {roomError}
           </div>
@@ -122,6 +122,11 @@ export function MultiplayerModal({
                 Sign in with Google to create rooms, invite friends with a code, and play together online anywhere!
               </p>
             </div>
+            {roomError && (
+              <div className="w-full rounded-xl border-[2.5px] border-[#141414] bg-[#FFE4E4] px-3.5 py-2.5 text-xs font-bold text-[#991B1B]">
+                {roomError}
+              </div>
+            )}
             <button
               type="button"
               disabled={authBusy}
