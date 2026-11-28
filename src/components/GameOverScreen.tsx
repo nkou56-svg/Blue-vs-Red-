@@ -142,16 +142,8 @@ export function GameOverScreen({
           </div>
         </div>
 
-        {/* Clear cartoon button to go right back into the game */}
-        <div className="flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={onRestart}
-            className="font-display cursor-pointer rounded-2xl bg-[#1E6FF5] px-8 py-3 text-xl font-bold tracking-wide text-[#FFFFFF] cartoon-btn hover:bg-[#175DD4] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FFE066] whitespace-nowrap"
-          >
-            BACK TO GAME
-          </button>
-          {isMultiplayer && onLeaveMultiplayer && (
+        {isMultiplayer && onLeaveMultiplayer && (
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
               onClick={onLeaveMultiplayer}
@@ -159,8 +151,8 @@ export function GameOverScreen({
             >
               LEAVE ROOM
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Gun-shaped Start Button near the bottom */}

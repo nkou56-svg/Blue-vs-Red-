@@ -125,7 +125,7 @@ interface ServerBullet {
 }
 
 interface ServerEvent {
-  type: 'shoot' | 'hit' | 'hurt' | 'heal' | 'bandage' | 'gameover' | 'milestone';
+  type: 'shoot' | 'hit' | 'hurt' | 'heal' | 'bandage' | 'gameover' | 'milestone' | 'hardmode';
   x: number;
   y: number;
   playerId?: string;
@@ -379,11 +379,22 @@ function spawnEnemyInRoom(room: Room, immediate: boolean): void {
   }
 
   const difficulty = Math.min(1, room.elapsed / 75);
+  const extraPlayers = Math.max(0, room.players.length - 1);
+  const hardBonus = room.score >= 100 ? 1 + Math.min(1.2, (room.score - 100) / 150) : 0;
   const sizeScale = 0.92 + Math.random() * 0.2;
-  const speed = 110 + difficulty * 65 + Math.random() * 35;
+  const speed =
+    110 +
+    difficulty * 65 +
+    extraPlayers * 24 +
+    hardBonus * 42 +
+    Math.random() * 35;
   const mood = MOODS[Math.floor(Math.random() * MOODS.length)];
   const w = Math.round(38 * sizeScale);
   const h = Math.round(52 * sizeScale);
+  const telegraphDur = Math.max(
+    0.26,
+    0.48 - extraPlayers * 0.045 - (room.score >= 100 ? 0.12 : 0)
+  );
 
   if (immediate) {
     room.enemies.push({
@@ -402,8 +413,8 @@ function spawnEnemyInRoom(room: Room, immediate: boolean): void {
       id: room.nextEntityId++,
       x: sx,
       y: sy,
-      timer: 0.48,
-      duration: 0.48,
+      timer: telegraphDur,
+      duration: telegraphDur,
       width: w,
       height: h,
       speed,
@@ -452,7 +463,8 @@ function startRoomMatch(room: Room): void {
     p.alive = true;
   });
 
-  const initialCount = 2 + room.players.length;
+  const initialCount =
+    room.players.length > 1 ? 3 + room.players.length * 2 : 3;
   for (let i = 0; i < initialCount; i++) {
     spawnEnemyInRoom(room, true);
   }
@@ -561,18 +573,32 @@ function stepRoom(room: Room, dt: number): void {
     }
   }
 
-  // Spawn telegraphs
+  // Spawn telegraphs (harder when playing with other people and at 100+ points)
   const difficulty = Math.min(1, room.elapsed / 75);
-  const playerScale = 1 + (room.players.length - 1) * 0.35;
-  const maxClones = Math.round((9 + difficulty * 18) * playerScale);
-  const spawnInterval = Math.max(0.32, (1.45 - difficulty * 1.0) / Math.sqrt(playerScale));
+  const extraPlayers = Math.max(0, room.players.length - 1);
+  const hardBonus = room.score >= 100 ? 1 + Math.min(1.2, (room.score - 100) / 150) : 0;
+  const playerScale = 1 + extraPlayers * 0.65;
+  const maxClones = Math.round((9 + difficulty * 18 + hardBonus * 10) * playerScale);
+  const squadPace = 1 + extraPlayers * 0.55;
+  const scorePace =
+    room.score >= 100 ? Math.max(0.48, 0.68 - Math.min(0.2, (room.score - 100) * 0.0012)) : 1;
+  const spawnInterval = Math.max(
+    0.14,
+    ((1.45 - difficulty * 1.0) / squadPace) * scorePace
+  );
 
   room.spawnTimer -= dt;
-  if (
-    room.spawnTimer <= 0 &&
-    room.enemies.length + room.telegraphs.length < maxClones
-  ) {
-    spawnEnemyInRoom(room, false);
+  const activeCount = room.enemies.length + room.telegraphs.length;
+  if (room.spawnTimer <= 0 && activeCount < maxClones) {
+    const batchCount =
+      1 +
+      (extraPlayers >= 1 ? 1 : 0) +
+      (extraPlayers >= 3 ? 1 : 0) +
+      (room.score >= 100 ? 1 : 0);
+    const toSpawn = Math.min(batchCount, maxClones - activeCount);
+    for (let s = 0; s < toSpawn; s++) {
+      spawnEnemyInRoom(room, false);
+    }
     room.spawnTimer = spawnInterval;
   }
 
@@ -642,7 +668,8 @@ function stepRoom(room: Room, dt: number): void {
       room.enemies.splice(hitIdx, 1);
       room.bullets.splice(i, 1);
 
-      const prevTier = Math.floor(room.score / 50);
+      const prevScore = room.score;
+      const prevTier = Math.floor(prevScore / 50);
       room.score += 1;
       room.kills += 1;
       const shooter = room.players.find((pl) => pl.id === b.ownerId);
@@ -658,6 +685,13 @@ function stepRoom(room: Room, dt: number): void {
           type: 'milestone',
           x: ARENA_W * 0.5,
           y: HORIZON_Y + 34,
+        });
+      }
+      if (prevScore < 100 && room.score >= 100) {
+        room.pendingEvents.push({
+          type: 'hardmode',
+          x: ARENA_W * 0.5,
+          y: HORIZON_Y + 72,
         });
       }
       room.pendingEvents.push({ type: 'hit', x: victim.x, y: victim.y });
@@ -705,8 +739,11 @@ function stepRoom(room: Room, dt: number): void {
     }
 
     const steerLen = Math.hypot(steerX, steerY) || 1;
-    e.x += (steerX / steerLen) * e.speed * dt;
-    e.y += (steerY / steerLen) * e.speed * dt;
+    const chaseSpeedMult =
+      (1 + extraPlayers * 0.14) *
+      (room.score >= 100 ? 1.18 + Math.min(0.24, (room.score - 100) * 0.0015) : 1);
+    e.x += (steerX / steerLen) * e.speed * chaseSpeedMult * dt;
+    e.y += (steerY / steerLen) * e.speed * chaseSpeedMult * dt;
 
     e.x = Math.max(e.width / 2 + 8, Math.min(ARENA_W - e.width / 2 - 8, e.x));
     e.y = Math.max(

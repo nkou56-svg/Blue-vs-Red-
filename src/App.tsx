@@ -487,6 +487,16 @@ export default function App() {
                     life: 1.4,
                     maxLife: 1.4,
                   });
+                } else if (ev.type === 'hardmode') {
+                  mpTextsRef.current.push({
+                    x: ev.x,
+                    y: ev.y,
+                    vy: -16,
+                    text: '100+ HARD MODE!',
+                    color: '#FF5252',
+                    life: 1.8,
+                    maxLife: 1.8,
+                  });
                 }
               }
 
@@ -655,11 +665,13 @@ export default function App() {
     }
 
     const difficulty = Math.min(1, sim.elapsed / 80);
+    const hardBonus = sim.score >= 100 ? 1 + Math.min(1.2, (sim.score - 100) / 150) : 0;
     const sizeScale = 0.92 + Math.random() * 0.2;
-    const speed = 110 + difficulty * 65 + Math.random() * 35;
+    const speed = 110 + difficulty * 65 + hardBonus * 42 + Math.random() * 35;
     const mood = MOODS[Math.floor(Math.random() * MOODS.length)];
     const w = Math.round(38 * sizeScale);
     const h = Math.round(52 * sizeScale);
+    const telegraphDur = sim.score >= 100 ? 0.34 : 0.48;
 
     if (immediate) {
       sim.enemies.push({
@@ -681,8 +693,8 @@ export default function App() {
         id: sim.nextEntityId++,
         x: sx,
         y: sy,
-        timer: 0.48,
-        duration: 0.48,
+        timer: telegraphDur,
+        duration: telegraphDur,
         width: w,
         height: h,
         speed,
@@ -1173,15 +1185,22 @@ export default function App() {
           }
 
           const difficulty = Math.min(1, sim.elapsed / 75);
-          const maxClones = Math.round(9 + difficulty * 18);
-          const spawnInterval = Math.max(0.42, 1.45 - difficulty * 1.0);
+          const hardBonus = sim.score >= 100 ? 1 + Math.min(1.2, (sim.score - 100) / 150) : 0;
+          const maxClones = Math.round(9 + difficulty * 18 + hardBonus * 10);
+          const baseInterval = Math.max(0.42, 1.45 - difficulty * 1.0);
+          const scorePace =
+            sim.score >= 100
+              ? Math.max(0.48, 0.66 - Math.min(0.18, (sim.score - 100) * 0.0012))
+              : 1;
+          const spawnInterval = Math.max(0.22, baseInterval * scorePace);
 
           sim.spawnTimer -= dt;
-          if (
-            sim.spawnTimer <= 0 &&
-            sim.enemies.length + sim.telegraphs.length < maxClones
-          ) {
-            spawnTelegraphNearEdge(false);
+          const activeCount = sim.enemies.length + sim.telegraphs.length;
+          if (sim.spawnTimer <= 0 && activeCount < maxClones) {
+            const toSpawn = Math.min(sim.score >= 100 ? 2 : 1, maxClones - activeCount);
+            for (let s = 0; s < toSpawn; s++) {
+              spawnTelegraphNearEdge(false);
+            }
             sim.spawnTimer = spawnInterval;
           }
 
@@ -1279,7 +1298,8 @@ export default function App() {
                 true
               );
 
-              const prevScoreTier = Math.floor(sim.score / 50);
+              const prevScore = sim.score;
+              const prevScoreTier = Math.floor(prevScore / 50);
               sim.score += 1;
               sim.kills += 1;
               const nextScoreTier = Math.floor(sim.score / 50);
@@ -1292,6 +1312,17 @@ export default function App() {
                   color: '#FFFFFF',
                   life: 1.4,
                   maxLife: 1.4,
+                });
+              }
+              if (prevScore < 100 && sim.score >= 100) {
+                sim.texts.push({
+                  x: width * 0.5,
+                  y: horizonY + 72,
+                  vy: -16,
+                  text: '100+ HARD MODE!',
+                  color: '#FF5252',
+                  life: 1.8,
+                  maxLife: 1.8,
                 });
               }
               if (sim.score > sim.bestScore) {
@@ -1342,8 +1373,10 @@ export default function App() {
             }
 
             const steerLen = Math.hypot(steerX, steerY) || 1;
-            e.vx = (steerX / steerLen) * e.speed;
-            e.vy = (steerY / steerLen) * e.speed;
+            const chaseSpeedMult =
+              sim.score >= 100 ? 1.18 + Math.min(0.24, (sim.score - 100) * 0.0015) : 1;
+            e.vx = (steerX / steerLen) * e.speed * chaseSpeedMult;
+            e.vy = (steerY / steerLen) * e.speed * chaseSpeedMult;
             e.x += e.vx * dt;
             e.y += e.vy * dt;
 
