@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AvatarModal } from './components/AvatarModal';
 import { GameOverScreen } from './components/GameOverScreen';
 import { HudOverlay } from './components/HudOverlay';
 import { MultiplayerModal } from './components/MultiplayerModal';
@@ -26,8 +27,10 @@ import {
 } from './game/renderer';
 import { sound } from './game/sound';
 import {
+  AvatarConfig,
   Bandage,
   Bullet,
+  DEFAULT_AVATAR,
   Enemy,
   FloatingText,
   GameState,
@@ -40,6 +43,7 @@ import {
 
 const BEST_SCORE_KEY = 'blue_vs_red_best_score';
 const PLAYER_NAME_KEY = 'blue_vs_red_player_name';
+const AVATAR_KEY = 'blue_vs_red_avatar';
 const MOODS: RedMood[] = ['angry', 'mischievous', 'fierce', 'shocked'];
 
 function loadBestScore(): number {
@@ -65,6 +69,23 @@ function loadPlayerName(): string {
     return localStorage.getItem(PLAYER_NAME_KEY) || 'Blue Hero';
   } catch {
     return 'Blue Hero';
+  }
+}
+
+function loadAvatar(): AvatarConfig {
+  try {
+    const raw = localStorage.getItem(AVATAR_KEY);
+    if (!raw) return DEFAULT_AVATAR;
+    const parsed = JSON.parse(raw) as Partial<AvatarConfig>;
+    return {
+      color: typeof parsed.color === 'string' ? parsed.color : DEFAULT_AVATAR.color,
+      hat: parsed.hat ?? DEFAULT_AVATAR.hat,
+      eyes: parsed.eyes ?? DEFAULT_AVATAR.eyes,
+      mouth: parsed.mouth ?? DEFAULT_AVATAR.mouth,
+      gun: parsed.gun ?? DEFAULT_AVATAR.gun,
+    };
+  } catch {
+    return DEFAULT_AVATAR;
   }
 }
 
@@ -148,7 +169,9 @@ export default function App() {
     isInvulnerable: false,
   }));
 
-  // Multiplayer UI & WebSocket state
+  // Custom Avatar & Multiplayer UI & WebSocket state
+  const [avatar, setAvatar] = useState<AvatarConfig>(() => loadAvatar());
+  const [avatarModalOpen, setAvatarModalOpen] = useState<boolean>(false);
   const [mpModalOpen, setMpModalOpen] = useState<boolean>(false);
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [wsError, setWsError] = useState<string | null>(null);
@@ -158,6 +181,7 @@ export default function App() {
   const [currentRoom, setCurrentRoom] = useState<MpRoomSnapshot | null>(null);
   const [roomError, setRoomError] = useState<string | null>(null);
 
+  const avatarRef = useRef<AvatarConfig>(avatar);
   const wsRef = useRef<WebSocket | null>(null);
   const myMpIdRef = useRef<string | null>(null);
   const mpRoomRef = useRef<MpRoomSnapshot | null>(null);
@@ -545,6 +569,22 @@ export default function App() {
     }
   }, []);
 
+  const handleChangeAvatar = useCallback(
+    (next: AvatarConfig) => {
+      setAvatar(next);
+      avatarRef.current = next;
+      try {
+        localStorage.setItem(AVATAR_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      if (mpRoomRef.current) {
+        sendWs({ type: 'avatar:update', avatar: next });
+      }
+    },
+    [sendWs]
+  );
+
   const handleOpenMultiplayer = useCallback(() => {
     sound.startMusic();
     setRoomError(null);
@@ -555,14 +595,14 @@ export default function App() {
   const handleCreateRoom = useCallback(() => {
     sound.startMusic();
     setRoomError(null);
-    sendWs({ type: 'room:create', name: playerName });
+    sendWs({ type: 'room:create', name: playerName, avatar: avatarRef.current });
   }, [playerName, sendWs]);
 
   const handleJoinRoom = useCallback(
     (code: string) => {
       sound.startMusic();
       setRoomError(null);
-      sendWs({ type: 'room:join', code, name: playerName });
+      sendWs({ type: 'room:join', code, name: playerName, avatar: avatarRef.current });
     },
     [playerName, sendWs]
   );
@@ -829,7 +869,12 @@ export default function App() {
         }
       }
 
-      if (stateRef.current === 'TITLE_MENU' && !mpModalOpen && (code === 'Enter' || code === 'Space')) {
+      if (
+        stateRef.current === 'TITLE_MENU' &&
+        !mpModalOpen &&
+        !avatarModalOpen &&
+        (code === 'Enter' || code === 'Space')
+      ) {
         resetAndStartGame();
         return;
       }
@@ -894,7 +939,7 @@ export default function App() {
       window.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
     };
-  }, [handlePauseOrLeave, mpModalOpen, resetAndStartGame]);
+  }, [avatarModalOpen, handlePauseOrLeave, mpModalOpen, resetAndStartGame]);
 
   // Send multiplayer input packets at 25Hz while playing in a multiplayer room
   useEffect(() => {
@@ -1544,7 +1589,8 @@ export default function App() {
                       isBlinking: false,
                     },
                     {
-                      bodyColor: pl.color,
+                      avatar: pl.avatar ?? { ...DEFAULT_AVATAR, color: pl.color },
+                      bodyColor: pl.avatar?.color ?? pl.color,
                       label: pl.name,
                       isLocal: pl.id === myMpIdRef.current,
                       knockedOut: !pl.alive,
@@ -1619,7 +1665,7 @@ export default function App() {
             const drawables: { y: number; draw: () => void }[] = [
               {
                 y: sim.player.y + sim.player.height / 2,
-                draw: () => drawPlayer(ctx, sim.player),
+                draw: () => drawPlayer(ctx, sim.player, { avatar: avatarRef.current }),
               },
               ...sim.enemies.map((enemy) => ({
                 y: enemy.y + enemy.height / 2,
@@ -1676,10 +1722,23 @@ export default function App() {
           muted={muted}
           musicEnabled={musicEnabled}
           onlineRoomCount={roomList.length}
+          avatar={avatar}
           onStart={resetAndStartGame}
           onOpenMultiplayer={handleOpenMultiplayer}
+          onOpenAvatar={() => {
+            sound.startMusic();
+            setAvatarModalOpen(true);
+          }}
           onToggleMute={handleToggleMute}
           onToggleMusic={handleToggleMusic}
+        />
+      )}
+
+      {avatarModalOpen && gameState === 'TITLE_MENU' && (
+        <AvatarModal
+          avatar={avatar}
+          onChange={handleChangeAvatar}
+          onClose={() => setAvatarModalOpen(false)}
         />
       )}
 
@@ -1726,6 +1785,7 @@ export default function App() {
           kills={hud.kills}
           elapsedSeconds={hud.elapsedSeconds}
           isMultiplayer={isMultiplayerRef.current}
+          avatar={avatar}
           onRestart={resetAndStartGame}
           onLeaveMultiplayer={handleLeaveRoom}
         />

@@ -1,78 +1,15 @@
+import { AvatarConfig, DEFAULT_AVATAR } from '../game/types';
+import { AvatarPreview } from './AvatarPreview';
+
 interface GameOverScreenProps {
   score: number;
   bestScore: number;
   kills: number;
   elapsedSeconds: number;
   isMultiplayer?: boolean;
+  avatar?: AvatarConfig;
   onRestart: () => void;
   onLeaveMultiplayer?: () => void;
-}
-
-function SadBlueCharacter() {
-  return (
-    <svg
-      width="116"
-      height="136"
-      viewBox="0 0 116 136"
-      fill="none"
-      aria-label="Sad Blue character"
-      className="shrink-0"
-    >
-      {/* Ground shadow */}
-      <ellipse cx="58" cy="126" rx="38" ry="8" fill="rgba(20,20,20,0.24)" />
-      {/* Large Blue Rectangle Body */}
-      <rect
-        x="20"
-        y="16"
-        width="76"
-        height="104"
-        rx="10"
-        fill="#1E6FF5"
-        stroke="#141414"
-        strokeWidth="4.5"
-      />
-      {/* Highlight & shadow bands */}
-      <path d="M24 23 C24 20 27 19 92 19 L92 28 L24 28 Z" fill="rgba(255,255,255,0.18)" />
-      <rect x="23" y="106" width="70" height="11" rx="4" fill="rgba(10,38,110,0.24)" />
-
-      {/* Drooping sad eyebrows */}
-      <path
-        d="M32 45 L46 39"
-        stroke="#141414"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-      />
-      <path
-        d="M84 45 L70 39"
-        stroke="#141414"
-        strokeWidth="3.5"
-        strokeLinecap="round"
-      />
-
-      {/* Black oval eyes */}
-      <ellipse cx="43" cy="58" rx="7" ry="11" fill="#141414" />
-      <ellipse cx="73" cy="58" rx="7" ry="11" fill="#141414" />
-      {/* Teary eye shines */}
-      <circle cx="40.5" cy="53.5" r="2.6" fill="#FFFFFF" />
-      <circle cx="70.5" cy="53.5" r="2.6" fill="#FFFFFF" />
-      {/* Little cartoon tear drop */}
-      <path
-        d="M36 69 C33 74 33 78 36 79 C39 78 39 74 36 69 Z"
-        fill="#8BD3FF"
-        stroke="#141414"
-        strokeWidth="2"
-      />
-
-      {/* Sad frown mouth */}
-      <path
-        d="M44 92 Q58 80 72 92"
-        stroke="#141414"
-        strokeWidth="4"
-        strokeLinecap="round"
-        fill="none"
-      />
-    </svg>
-  );
 }
 
 function TauntingRedCharacter({
@@ -141,6 +78,7 @@ export function GameOverScreen({
   kills,
   elapsedSeconds,
   isMultiplayer = false,
+  avatar = DEFAULT_AVATAR,
   onRestart,
   onLeaveMultiplayer,
 }: GameOverScreenProps) {
@@ -169,7 +107,7 @@ export function GameOverScreen({
       <div className="flex flex-col items-center gap-3 sm:gap-4 my-2 shrink-0">
         <div className="flex items-end justify-center gap-3 sm:gap-7 scale-90 sm:scale-100 origin-bottom">
           <TauntingRedCharacter variant="left" />
-          <SadBlueCharacter />
+          <AvatarPreview avatar={avatar} size={102} sad showGun={false} />
           <TauntingRedCharacter variant="right" />
         </div>
 

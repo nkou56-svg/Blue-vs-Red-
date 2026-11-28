@@ -1,4 +1,4 @@
-import { RedMood } from './types';
+import { AvatarConfig, RedMood } from './types';
 
 export const MP_ARENA_WIDTH = 1280;
 export const MP_ARENA_HEIGHT = 720;
@@ -25,6 +25,7 @@ export interface MpPlayer {
   name: string;
   slot: number;
   color: string;
+  avatar?: AvatarConfig;
   x: number;
   y: number;
   aimAngle: number;

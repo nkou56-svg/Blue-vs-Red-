@@ -1,7 +1,10 @@
 import {
+  AvatarConfig,
+  AvatarHat,
   Bandage,
   Bullet,
   Cloud,
+  DEFAULT_AVATAR,
   DesertPebble,
   DesertRock,
   Enemy,
@@ -564,19 +567,126 @@ export function drawSpawnTelegraph(ctx: CanvasRenderingContext2D, tele: SpawnTel
   ctx.restore();
 }
 
+function drawCanvasHat(
+  ctx: CanvasRenderingContext2D,
+  hat: AvatarHat,
+  w: number,
+  top: number
+) {
+  if (hat === 'none') return;
+  ctx.save();
+  ctx.strokeStyle = OUTLINE;
+  ctx.lineWidth = 3;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (hat === 'cowboy') {
+    // Cowboy hat brim & crown
+    ctx.fillStyle = '#B86228';
+    ctx.beginPath();
+    ctx.ellipse(0, top + 1, w * 0.72, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#D47B38';
+    ctx.beginPath();
+    ctx.moveTo(-15, top + 1);
+    ctx.lineTo(-11, top - 16);
+    ctx.quadraticCurveTo(0, top - 20, 11, top - 16);
+    ctx.lineTo(15, top + 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Hat band
+    ctx.fillStyle = '#FFE066';
+    ctx.fillRect(-13, top - 4, 26, 4);
+  } else if (hat === 'crown') {
+    ctx.fillStyle = '#FFE066';
+    ctx.beginPath();
+    ctx.moveTo(-16, top + 2);
+    ctx.lineTo(-18, top - 15);
+    ctx.lineTo(-8, top - 7);
+    ctx.lineTo(0, top - 19);
+    ctx.lineTo(8, top - 7);
+    ctx.lineTo(18, top - 15);
+    ctx.lineTo(16, top + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#E22B2B';
+    ctx.beginPath();
+    ctx.arc(0, top - 4, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (hat === 'bandana') {
+    ctx.fillStyle = '#E22B2B';
+    drawRoundedRect(ctx, -w / 2 - 1, top + 4, w + 2, 11, 4);
+    ctx.fill();
+    ctx.stroke();
+    // Bandana tie tails on left
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, top + 9);
+    ctx.lineTo(-w / 2 - 11, top + 4);
+    ctx.lineTo(-w / 2 - 8, top + 11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (hat === 'spikes') {
+    // Rockstar hair spikes!
+    ctx.fillStyle = '#FFE066';
+    ctx.beginPath();
+    ctx.moveTo(-18, top + 2);
+    ctx.lineTo(-15, top - 14);
+    ctx.lineTo(-6, top - 5);
+    ctx.lineTo(0, top - 20);
+    ctx.lineTo(7, top - 6);
+    ctx.lineTo(16, top - 15);
+    ctx.lineTo(19, top + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (hat === 'headphones') {
+    // Headband arc
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(0, top + 8, w * 0.54, Math.PI, 0);
+    ctx.stroke();
+    ctx.strokeStyle = '#FFE066';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, top + 8, w * 0.54, Math.PI, 0);
+    ctx.stroke();
+
+    // Ear cups
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2.8;
+    ctx.fillStyle = '#E22B2B';
+    drawRoundedRect(ctx, -w / 2 - 7, top + 12, 9, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+    drawRoundedRect(ctx, w / 2 - 2, top + 12, 9, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export function drawPlayer(
   ctx: CanvasRenderingContext2D,
   player: Player,
   options?: {
     bodyColor?: string;
+    avatar?: AvatarConfig;
     label?: string;
     isLocal?: boolean;
     knockedOut?: boolean;
   }
 ) {
+  const avatar = options?.avatar ?? DEFAULT_AVATAR;
   const knockedOut = options?.knockedOut ?? false;
-  const bodyColor = options?.bodyColor ?? '#1E6FF5';
-  // Flash transparency during damage invulnerability
+  const bodyColor = options?.bodyColor ?? avatar.color ?? '#1E6FF5';
   const isFlashingOff =
     !knockedOut &&
     player.invulnTimer > 0 &&
@@ -591,13 +701,10 @@ export function drawPlayer(
   ctx.ellipse(0, player.height / 2 + 4, player.width * 0.52, 9, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  if (knockedOut) {
-    ctx.globalAlpha = 0.45;
-  } else if (isFlashingOff) {
+  if (knockedOut || isFlashingOff) {
     ctx.globalAlpha = 0.45;
   }
 
-  // Walk bounce & squash-and-stretch
   const bounce = knockedOut ? 0 : Math.abs(Math.sin(player.walkPhase)) * -4;
   ctx.translate(0, bounce);
   ctx.scale(player.squashX, player.squashY);
@@ -607,18 +714,18 @@ export function drawPlayer(
   const left = -w / 2;
   const top = -h / 2;
 
-  // Body (Large blue rectangle with bold black outline)
-  ctx.fillStyle = player.invulnTimer > 0.85 ? '#80B7FF' : bodyColor;
+  // Body (Large rectangle with bold black outline)
+  ctx.fillStyle = player.invulnTimer > 0.85 ? '#93C5FD' : bodyColor;
   drawRoundedRect(ctx, left, top, w, h, 7);
   ctx.fill();
 
-  // Inner cartoon shading (lighter top/left rim, darker bottom band)
+  // Inner cartoon shading
   ctx.save();
   drawRoundedRect(ctx, left, top, w, h, 7);
   ctx.clip();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
   ctx.fillRect(left, top, w, 9);
-  ctx.fillStyle = 'rgba(10, 38, 110, 0.25)';
+  ctx.fillStyle = 'rgba(10, 20, 50, 0.22)';
   ctx.fillRect(left, top + h - 10, w, 10);
   ctx.restore();
 
@@ -635,7 +742,6 @@ export function drawPlayer(
   const eyeOffset = w * 0.22;
 
   if (knockedOut) {
-    // X eyes when knocked out
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
@@ -649,7 +755,7 @@ export function drawPlayer(
     ctx.moveTo(eyeOffset + 4, eyeY - 4);
     ctx.lineTo(eyeOffset - 4, eyeY + 4);
     ctx.stroke();
-  } else if (player.isBlinking) {
+  } else if (player.isBlinking && avatar.eyes !== 'cool') {
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
@@ -659,23 +765,84 @@ export function drawPlayer(
     ctx.moveTo(eyeOffset - 5 + lookX, eyeY + lookY);
     ctx.lineTo(eyeOffset + 5 + lookX, eyeY + lookY);
     ctx.stroke();
+  } else if (avatar.eyes === 'cool') {
+    // Cool sunglasses
+    ctx.fillStyle = '#141414';
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 2.4;
+    drawRoundedRect(ctx, -eyeOffset - 8 + lookX, eyeY - 6 + lookY, 15, 11, 3);
+    ctx.fill();
+    ctx.stroke();
+    drawRoundedRect(ctx, eyeOffset - 7 + lookX, eyeY - 6 + lookY, 15, 11, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-3 + lookX, eyeY - 2 + lookY);
+    ctx.lineTo(3 + lookX, eyeY - 2 + lookY);
+    ctx.stroke();
+    // Glint
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(-eyeOffset - 5 + lookX, eyeY - 3 + lookY);
+    ctx.lineTo(-eyeOffset - 1 + lookX, eyeY + 1 + lookY);
+    ctx.moveTo(eyeOffset - 4 + lookX, eyeY - 3 + lookY);
+    ctx.lineTo(eyeOffset + lookX, eyeY + 1 + lookY);
+    ctx.stroke();
+  } else if (avatar.eyes === 'happy') {
+    ctx.strokeStyle = OUTLINE;
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(-eyeOffset + lookX, eyeY + 2 + lookY, 5.5, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(eyeOffset + lookX, eyeY + 2 + lookY, 5.5, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.stroke();
+  } else if (avatar.eyes === 'stars') {
+    for (const ex of [-eyeOffset + lookX, eyeOffset + lookX]) {
+      ctx.fillStyle = '#FFE066';
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 7 : 3.2;
+        const a = (i * Math.PI) / 5 - Math.PI / 2;
+        if (i === 0) ctx.moveTo(ex + Math.cos(a) * r, eyeY + lookY + Math.sin(a) * r);
+        else ctx.lineTo(ex + Math.cos(a) * r, eyeY + lookY + Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   } else {
-    // Black oval eyes
+    // Classic oval eyes (with optional fierce brow)
     ctx.fillStyle = OUTLINE;
     ctx.beginPath();
     ctx.ellipse(-eyeOffset + lookX, eyeY + lookY, 5.2, 8.2, 0, 0, Math.PI * 2);
     ctx.ellipse(eyeOffset + lookX, eyeY + lookY, 5.2, 8.2, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle white eye-shine
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
     ctx.arc(-eyeOffset + lookX - 1.5, eyeY + lookY - 3, 2, 0, Math.PI * 2);
     ctx.arc(eyeOffset + lookX - 1.5, eyeY + lookY - 3, 2, 0, Math.PI * 2);
     ctx.fill();
+
+    if (avatar.eyes === 'fierce') {
+      ctx.strokeStyle = OUTLINE;
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-eyeOffset - 5 + lookX, eyeY - 11 + lookY);
+      ctx.lineTo(-eyeOffset + 4 + lookX, eyeY - 7 + lookY);
+      ctx.moveTo(eyeOffset + 5 + lookX, eyeY - 11 + lookY);
+      ctx.lineTo(eyeOffset - 4 + lookX, eyeY - 7 + lookY);
+      ctx.stroke();
+    }
   }
 
-  // Expressive simple cartoon mouth
+  // Expressive Mouth
   const mouthY = top + h * 0.66;
   ctx.strokeStyle = OUTLINE;
   ctx.lineWidth = 2.8;
@@ -687,26 +854,48 @@ export function drawPlayer(
     ctx.quadraticCurveTo(0, mouthY - 5, 8, mouthY + 3);
     ctx.stroke();
   } else if (player.invulnTimer > 0.35) {
-    // Hurt wince mouth
     ctx.beginPath();
     ctx.moveTo(-8, mouthY + 2);
     ctx.lineTo(-3, mouthY - 2);
     ctx.lineTo(2, mouthY + 2);
     ctx.lineTo(7, mouthY - 2);
     ctx.stroke();
-  } else if (player.muzzleFlashTimer > 0) {
-    // Action open mouth when firing
+  } else if (player.muzzleFlashTimer > 0 || avatar.mouth === 'open') {
     ctx.fillStyle = OUTLINE;
     ctx.beginPath();
-    ctx.ellipse(lookX * 0.6, mouthY, 5, 4, 0, 0, Math.PI * 2);
+    ctx.ellipse(lookX * 0.6, mouthY, 5, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (avatar.mouth === 'grin') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.moveTo(-9 + lookX * 0.5, mouthY - 2);
+    ctx.quadraticCurveTo(lookX * 0.5, mouthY + 9, 9 + lookX * 0.5, mouthY - 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (avatar.mouth === 'smirk') {
+    ctx.beginPath();
+    ctx.moveTo(-6 + lookX * 0.5, mouthY + 1);
+    ctx.quadraticCurveTo(3 + lookX * 0.5, mouthY + 3, 9 + lookX * 0.5, mouthY - 3);
+    ctx.stroke();
+  } else if (avatar.mouth === 'mustache') {
+    ctx.fillStyle = OUTLINE;
+    ctx.beginPath();
+    ctx.moveTo(lookX * 0.5, mouthY - 1);
+    ctx.quadraticCurveTo(-8 + lookX * 0.5, mouthY - 6, -11 + lookX * 0.5, mouthY + 2);
+    ctx.quadraticCurveTo(-4 + lookX * 0.5, mouthY + 3, lookX * 0.5, mouthY + 1);
+    ctx.quadraticCurveTo(4 + lookX * 0.5, mouthY + 3, 11 + lookX * 0.5, mouthY + 2);
+    ctx.quadraticCurveTo(8 + lookX * 0.5, mouthY - 6, lookX * 0.5, mouthY - 1);
     ctx.fill();
   } else {
-    // Confident determined smile
     ctx.beginPath();
     ctx.moveTo(-8 + lookX * 0.5, mouthY - 1);
     ctx.quadraticCurveTo(lookX * 0.5, mouthY + 5, 8 + lookX * 0.5, mouthY - 1);
     ctx.stroke();
   }
+
+  // Draw Hat / Headwear
+  drawCanvasHat(ctx, avatar.hat, w, top);
 
   // Cartoon Gun / Blaster rotated toward mouse pointer
   if (!knockedOut) {
@@ -719,8 +908,17 @@ export function drawPlayer(
     const kick = player.gunRecoil;
     const gunX = w * 0.42 - kick;
 
+    const gunPalette =
+      avatar.gun === 'gold'
+        ? { handle: '#78350F', barrel: '#FBBF24', tip: '#FEF08A' }
+        : avatar.gun === 'crimson'
+          ? { handle: '#450A0A', barrel: '#DC2626', tip: '#FCA5A5' }
+          : avatar.gun === 'cyber'
+            ? { handle: '#1E293B', barrel: '#0EA5E9', tip: '#A5F3FC' }
+            : { handle: '#3B4252', barrel: '#5B657A', tip: '#F59E0B' };
+
     // Gun handle
-    ctx.fillStyle = '#3B4252';
+    ctx.fillStyle = gunPalette.handle;
     ctx.strokeStyle = OUTLINE;
     ctx.lineWidth = 2.8;
     drawRoundedRect(ctx, gunX - 2, 1, 8, 12, 2);
@@ -728,13 +926,13 @@ export function drawPlayer(
     ctx.stroke();
 
     // Gun barrel body
-    ctx.fillStyle = '#5B657A';
+    ctx.fillStyle = gunPalette.barrel;
     drawRoundedRect(ctx, gunX - 4, -7, 24, 11, 3);
     ctx.fill();
     ctx.stroke();
 
     // Barrel accent stripe
-    ctx.fillStyle = '#F59E0B';
+    ctx.fillStyle = gunPalette.tip;
     ctx.fillRect(gunX + 13, -5, 5, 7);
 
     // Muzzle flash
@@ -767,10 +965,11 @@ export function drawPlayer(
     ctx.textBaseline = 'bottom';
     ctx.lineWidth = 3.5;
     ctx.strokeStyle = OUTLINE;
+    const labelY = avatar.hat === 'none' || avatar.hat === 'bandana' ? top - 10 : top - 24;
     const labelText = options.isLocal ? `${options.label} (YOU)` : options.label;
-    ctx.strokeText(labelText, 0, top - 10);
+    ctx.strokeText(labelText, 0, labelY);
     ctx.fillStyle = options.isLocal ? '#FFE066' : '#FFFFFF';
-    ctx.fillText(labelText, 0, top - 10);
+    ctx.fillText(labelText, 0, labelY);
     ctx.restore();
   }
 

@@ -1,12 +1,16 @@
 import { Music, Users, Volume2, VolumeX } from 'lucide-react';
+import { AvatarConfig } from '../game/types';
+import { AvatarPreview } from './AvatarPreview';
 
 interface TitleScreenProps {
   bestScore: number;
   muted: boolean;
   musicEnabled: boolean;
   onlineRoomCount: number;
+  avatar: AvatarConfig;
   onStart: () => void;
   onOpenMultiplayer: () => void;
+  onOpenAvatar: () => void;
   onToggleMute: () => void;
   onToggleMusic: () => void;
 }
@@ -16,17 +20,30 @@ export function TitleScreen({
   muted,
   musicEnabled,
   onlineRoomCount,
+  avatar,
   onStart,
   onOpenMultiplayer,
+  onOpenAvatar,
   onToggleMute,
   onToggleMusic,
 }: TitleScreenProps) {
   return (
     <div className="fixed inset-0 z-30 flex flex-col items-center justify-between px-4 py-5 sm:py-8">
       {/* Top Bar with Multiplayer button right at the top of the screen */}
-      <div className="flex w-full max-w-5xl items-center justify-between gap-3">
-        <div className="font-score text-xs sm:text-sm font-bold text-[#141414] bg-[#FFF6DF]/90 px-3.5 py-2 rounded-xl cartoon-box whitespace-nowrap">
-          {bestScore > 0 ? `BEST · ${bestScore}` : 'DESERT SURVIVAL'}
+      <div className="flex w-full max-w-5xl items-start justify-between gap-3">
+        <div className="flex flex-col items-start gap-2">
+          <div className="font-score text-xs sm:text-sm font-bold text-[#141414] bg-[#FFF6DF]/90 px-3.5 py-2 rounded-xl cartoon-box whitespace-nowrap">
+            {bestScore > 0 ? `BEST · ${bestScore}` : 'DESERT SURVIVAL'}
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenAvatar}
+            className="font-display flex items-center gap-2 rounded-xl bg-[#FFF6DF] px-3 py-1.5 text-xs sm:text-sm font-bold text-[#141414] cartoon-btn hover:bg-[#FFE066] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#1E6FF5] cursor-pointer whitespace-nowrap"
+          >
+            <AvatarPreview avatar={avatar} size={24} showGun={false} />
+            <span>CUSTOM AVATAR</span>
+          </button>
         </div>
 
         {/* Center-top Multiplayer button */}
@@ -73,52 +90,7 @@ export function TitleScreen({
       <div className="flex flex-col items-center text-center max-w-2xl">
         {/* Character Duel Emblem */}
         <div className="mb-3 flex items-end justify-center gap-6 sm:gap-10" aria-hidden="true">
-          {/* Blue Hero Preview */}
-          <svg width="82" height="94" viewBox="0 0 82 94" fill="none">
-            <ellipse cx="38" cy="86" rx="26" ry="6" fill="rgba(20,20,20,0.22)" />
-            <rect
-              x="12"
-              y="14"
-              width="48"
-              height="68"
-              rx="8"
-              fill="#1E6FF5"
-              stroke="#141414"
-              strokeWidth="4"
-            />
-            <ellipse cx="27" cy="40" rx="5.5" ry="9" fill="#141414" />
-            <ellipse cx="45" cy="40" rx="5.5" ry="9" fill="#141414" />
-            <circle cx="25.5" cy="36.5" r="2" fill="#FFFFFF" />
-            <circle cx="43.5" cy="36.5" r="2" fill="#FFFFFF" />
-            <path
-              d="M27 59 Q36 65 45 59"
-              stroke="#141414"
-              strokeWidth="3.2"
-              strokeLinecap="round"
-            />
-            {/* Gun */}
-            <rect
-              x="53"
-              y="46"
-              width="25"
-              height="11"
-              rx="3"
-              fill="#5B657A"
-              stroke="#141414"
-              strokeWidth="3.2"
-            />
-            <rect x="70" y="48" width="5" height="7" fill="#F59E0B" />
-            <rect
-              x="54"
-              y="55"
-              width="9"
-              height="12"
-              rx="2"
-              fill="#3B4252"
-              stroke="#141414"
-              strokeWidth="3"
-            />
-          </svg>
+          <AvatarPreview avatar={avatar} size={82} />
 
           <span className="font-display text-3xl font-bold text-[#FFE066] cartoon-outline pb-6">
             VS

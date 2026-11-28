@@ -17,6 +17,29 @@ const TICK_RATE = 30;
 const TICK_DT = 1 / TICK_RATE;
 
 const SLOT_COLORS = ['#1E6FF5', '#0EA5E9', '#6366F1', '#14B8A6'];
+const ALLOWED_AVATAR_COLORS = new Set([
+  '#1E6FF5',
+  '#0EA5E9',
+  '#6366F1',
+  '#14B8A6',
+  '#8B5CF6',
+  '#10B981',
+  '#F59E0B',
+  '#EC4899',
+]);
+const ALLOWED_HATS = new Set(['none', 'cowboy', 'crown', 'bandana', 'spikes', 'headphones']);
+const ALLOWED_EYES = new Set(['oval', 'cool', 'happy', 'fierce', 'stars']);
+const ALLOWED_MOUTHS = new Set(['smile', 'grin', 'smirk', 'open', 'mustache']);
+const ALLOWED_GUNS = new Set(['classic', 'gold', 'crimson', 'cyber']);
+
+interface AvatarConfig {
+  color: string;
+  hat: string;
+  eyes: string;
+  mouth: string;
+  gun: string;
+}
+
 const MOODS = ['angry', 'mischievous', 'fierce', 'shocked'] as const;
 type Mood = (typeof MOODS)[number];
 
@@ -35,6 +58,7 @@ interface ServerPlayer {
   name: string;
   slot: number;
   color: string;
+  avatar: AvatarConfig;
   x: number;
   y: number;
   width: number;
@@ -149,6 +173,20 @@ function sanitizeName(raw: unknown, fallbackSlot: number): string {
   return trimmed.length > 0 ? trimmed : `Player ${fallbackSlot + 1}`;
 }
 
+function sanitizeAvatar(raw: unknown, fallbackColor: string): AvatarConfig {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const color =
+    typeof obj.color === 'string' && ALLOWED_AVATAR_COLORS.has(obj.color)
+      ? obj.color
+      : fallbackColor;
+  const hat = typeof obj.hat === 'string' && ALLOWED_HATS.has(obj.hat) ? obj.hat : 'none';
+  const eyes = typeof obj.eyes === 'string' && ALLOWED_EYES.has(obj.eyes) ? obj.eyes : 'oval';
+  const mouth =
+    typeof obj.mouth === 'string' && ALLOWED_MOUTHS.has(obj.mouth) ? obj.mouth : 'smile';
+  const gun = typeof obj.gun === 'string' && ALLOWED_GUNS.has(obj.gun) ? obj.gun : 'classic';
+  return { color, hat, eyes, mouth, gun };
+}
+
 function sendJson(ws: WebSocket, payload: unknown): void {
   if (ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify(payload));
@@ -198,6 +236,7 @@ function serializeRoom(room: Room, includeEvents: boolean) {
       name: p.name,
       slot: p.slot,
       color: p.color,
+      avatar: p.avatar,
       x: p.x,
       y: p.y,
       aimAngle: p.aimAngle,
@@ -796,12 +835,15 @@ async function startServer() {
         const name = sanitizeName(msg.name, 0);
         const pos = getSpawnPosition(0);
 
+        const hostAvatar = sanitizeAvatar(msg.avatar, SLOT_COLORS[0]);
+
         const hostPlayer: ServerPlayer = {
           id: myPlayerId,
           ws,
           name,
           slot: 0,
           color: SLOT_COLORS[0],
+          avatar: hostAvatar,
           x: pos.x,
           y: pos.y,
           width: 46,
@@ -866,12 +908,16 @@ async function startServer() {
         const name = sanitizeName(msg.name, slot);
         const pos = getSpawnPosition(slot);
 
+        const slotColor = SLOT_COLORS[slot % SLOT_COLORS.length];
+        const joinedAvatar = sanitizeAvatar(msg.avatar, slotColor);
+
         const joinedPlayer: ServerPlayer = {
           id: myPlayerId,
           ws,
           name,
           slot,
-          color: SLOT_COLORS[slot % SLOT_COLORS.length],
+          color: slotColor,
+          avatar: joinedAvatar,
           x: pos.x,
           y: pos.y,
           width: 46,
@@ -900,6 +946,18 @@ async function startServer() {
       if (msg.type === 'room:leave') {
         leaveCurrentRoom(ws);
         sendJson(ws, { type: 'room:left' });
+        return;
+      }
+
+      if (msg.type === 'avatar:update') {
+        const membership = clientRoomMap.get(ws);
+        if (!membership) return;
+        const room = rooms.get(membership.roomCode);
+        if (!room) return;
+        const player = room.players.find((p) => p.id === membership.playerId);
+        if (!player) return;
+        player.avatar = sanitizeAvatar(msg.avatar, player.color);
+        broadcastRoomState(room, false);
         return;
       }
 

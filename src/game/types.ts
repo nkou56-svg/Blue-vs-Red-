@@ -2,6 +2,38 @@ export type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
 
 export type RedMood = 'angry' | 'mischievous' | 'fierce' | 'shocked';
 
+export type AvatarHat = 'none' | 'cowboy' | 'crown' | 'bandana' | 'spikes' | 'headphones';
+export type AvatarEyes = 'oval' | 'cool' | 'happy' | 'fierce' | 'stars';
+export type AvatarMouth = 'smile' | 'grin' | 'smirk' | 'open' | 'mustache';
+export type AvatarGun = 'classic' | 'gold' | 'crimson' | 'cyber';
+
+export interface AvatarConfig {
+  color: string;
+  hat: AvatarHat;
+  eyes: AvatarEyes;
+  mouth: AvatarMouth;
+  gun: AvatarGun;
+}
+
+export const AVATAR_COLORS = [
+  { name: 'Classic Blue', value: '#1E6FF5' },
+  { name: 'Sky Blue', value: '#0EA5E9' },
+  { name: 'Indigo', value: '#6366F1' },
+  { name: 'Teal', value: '#14B8A6' },
+  { name: 'Violet', value: '#8B5CF6' },
+  { name: 'Emerald', value: '#10B981' },
+  { name: 'Gold', value: '#F59E0B' },
+  { name: 'Berry', value: '#EC4899' },
+] as const;
+
+export const DEFAULT_AVATAR: AvatarConfig = {
+  color: '#1E6FF5',
+  hat: 'none',
+  eyes: 'oval',
+  mouth: 'smile',
+  gun: 'classic',
+};
+
 export interface Player {
   x: number;
   y: number;

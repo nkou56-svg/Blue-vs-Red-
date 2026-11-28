@@ -1,6 +1,8 @@
 import { Check, Copy, Users, X } from 'lucide-react';
 import { useState } from 'react';
 import { MP_MAX_PLAYERS, MpRoomSnapshot, RoomSummary } from '../game/multiplayerTypes';
+import { DEFAULT_AVATAR } from '../game/types';
+import { AvatarPreview } from './AvatarPreview';
 
 interface MultiplayerModalProps {
   connected: boolean;
@@ -131,16 +133,11 @@ export function MultiplayerModal({
                     key={player.id}
                     className="flex h-16 items-center gap-2.5 rounded-xl border-[3px] border-[#141414] bg-white px-3"
                   >
-                    <div
-                      className="flex h-9 w-8 shrink-0 items-center justify-center rounded-md border-[2.5px] border-[#141414]"
-                      style={{ backgroundColor: player.color }}
-                      aria-hidden="true"
-                    >
-                      <div className="flex gap-1">
-                        <span className="h-2.5 w-1.5 rounded-full bg-[#141414]" />
-                        <span className="h-2.5 w-1.5 rounded-full bg-[#141414]" />
-                      </div>
-                    </div>
+                    <AvatarPreview
+                      avatar={player.avatar ?? { ...DEFAULT_AVATAR, color: player.color }}
+                      size={32}
+                      showGun={false}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-bold text-[#141414]">
                         {player.name}
